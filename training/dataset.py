@@ -53,12 +53,14 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset, Sampler
 
-RATIOS = [("经典", 0.25), ("代码", 0.20), ("对话", 0.10),
-          ("常识", 0.15), ("推理", 0.15), ("世界", 0.15)]  # v2（2026-11-13）
+RATIOS = [("经典", 0.20), ("代码", 0.15), ("对话", 0.10),
+          ("常识", 0.15), ("推理", 0.15), ("世界", 0.25)]  # v3（2026-11-27，第 10 块）
 
 # 门控分流（2026-11-16，用户：双半脑，门按内容动态定百分比）：
 # 左支吃推理类域，右支吃世界域；门的监督目标 t=1 走左，t=0 走右。
-# 世界域只占 15%，右支吃得少——先跑起来看门分不分得开，不够再提配比。
+# 世界域第 10 块起占 25%（原 15%）：第 9 块诊断“每块只采到约 38 个
+# Q0 答案窗口”，抽样噪声立默认；提配比是加信号密度，不是加记录量
+# （见 docs/CHUNK10_DIAGNOSIS.md）。
 GATE_LEFT_DOMAINS = ("经典", "代码", "对话", "常识", "推理")
 GATE_RIGHT_DOMAINS = ("世界",)
 
@@ -76,6 +78,7 @@ WORLD_RECORD_FILES = (
     "chunk7_drills.jsonl",  # 第 7 块：取经路/水帘洞 Q0 专攻 + Q2 空随身平衡（2026-11-24，135 条，见 docs/CHUNK7_DIAGNOSIS.md）
     "chunk8_drills.jsonl",  # 第 8 块：Q0 平衡 + Q3 昼夜 + 因果原态（2026-11-24，133 条，见 docs/CHUNK8_DIAGNOSIS.md）
     "chunk9_drills.jsonl",  # 第 9 块：带记忆前缀 25 条（环语境，见 docs/CHUNK9_DIAGNOSIS.md）；裸 Q3/Q2/Q0 0 条（数据已完备，不再加同类记录）
+    "chunk10_drills.jsonl",  # 第 10 块：带记忆前缀 56 条（7 地 × 昼夜 × Q0/Q1/Q2/Q3；Q0 带 [Q1,Q2,Q3] 前缀 14 条破高老庄默认，Q3 昼夜最小对 7 组；见 docs/CHUNK10_DIAGNOSIS.md）
 )
 
 _ZH = "零一二三四五六七八九十"

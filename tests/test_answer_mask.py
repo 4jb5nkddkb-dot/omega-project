@@ -76,6 +76,18 @@ def _chunk9_records():
     return recs
 
 
+def _chunk10_records():
+    recs = []
+    for line in (Path(__file__).resolve().parent.parent
+                 / "data" / "processed" / "chunk10_drills.jsonl").read_text(
+                     encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            assert rec["text"][rec["answer_start"]:] == rec["answer"]
+            recs.append(rec)
+    return recs
+
+
 def test_world_mask_aligns_and_includes_drills():
     assert "read_drills.jsonl" in WORLD_RECORD_FILES
     assert _drill_count() == 365
@@ -85,6 +97,8 @@ def test_world_mask_aligns_and_includes_drills():
     assert _chunk8_count() == 133
     assert "chunk9_drills.jsonl" in WORLD_RECORD_FILES
     assert len(_chunk9_records()) == 25
+    assert "chunk10_drills.jsonl" in WORLD_RECORD_FILES
+    assert len(_chunk10_records()) == 56
     tok = _tok()
     ids, masks = domain_texts(tok, paths=live_corpus_paths(),
                               return_answer_masks=True)
@@ -107,10 +121,10 @@ def test_batch_fn_returns_answer_mask():
     assert x.shape == y.shape == gt.shape == lm.shape == (8, 128)
     assert lm.dtype == torch.bool
     world_rows = (gt[:, 0] == 0.0)
-    assert int(world_rows.sum()) == 1  # 每批恰 1 行世界域
+    assert int(world_rows.sum()) == 2  # 每批恰 2 行世界域（第 10 块起世界 25%）
     assert bool(lm[~world_rows].all()), "非世界域行掩码应全 True"
     assert int(lm[world_rows].sum()) > 0, "世界域行掩码全 False"
-    assert int(lm[world_rows].sum()) < 128, "世界域行掩码全 True（未掩码）"
+    assert int(lm[world_rows].sum()) < 256, "世界域行掩码全 True（未掩码；2 行 × 128）"
 
 
 def test_masked_loss_only_counts_masked_positions():
@@ -168,3 +182,47 @@ def test_chunk9_memory_prefix_format():
         assert len(sub) == 3
         assert {r["question"] for r in sub} == {
             "你在什么地方。", "随身物品有什么。", "现在是白天还是夜晚。"}
+
+
+def test_chunk10_memory_prefix_format():
+    """第 10 块：56 条全带记忆前缀，格式与 evaluation/sidecar.py
+    的 format_examples 一致；7 地 × 昼夜（第 2 步白天/第 5 步夜晚）
+    × Q0/Q1/Q2/Q3；Q0 带 [Q1,Q2,Q3] 前缀 14 条（破高老庄默认），
+    Q3 昼夜最小对 7 组。"""
+    recs = _chunk10_records()
+    assert len(recs) == 56
+    questions = ["你在什么地方。", "在场人物有谁。",
+                 "随身物品有什么。", "现在是白天还是夜晚。"]
+    for r in recs:
+        prefix = r["memory_prefix"]
+        assert prefix, "第 10 块记录必须带记忆前缀"
+        assert r["text"].startswith(prefix), "记录文本必须以记忆前缀开头"
+        assert prefix.endswith("\n")
+        for line in prefix.rstrip("\n").split("\n"):
+            assert any(line.startswith(q) for q in questions), \
+                f"前缀行必须以提问开头：{line!r}"
+            assert line.endswith("。"), f"前缀行必须以句号结尾：{line!r}"
+            assert len(line) <= 64, f"前缀行超 64 字（sidecar 截断上限）：{line!r}"
+    # 每地 8 条（2 步 × 4 题），步数只取 2（白天）与 5（夜晚）。
+    for loc in ["花果山", "水帘洞", "高老庄", "流沙河", "取经路", "南海", "天宫"]:
+        sub = [r for r in recs if r["state"]["loc"] == loc]
+        assert len(sub) == 8, (loc, len(sub))
+        assert {r["state"]["time_step"] for r in sub} == {2, 5}
+        assert {r["question"] for r in sub} == set(questions)
+    # Q0 带 [Q1,Q2,Q3] 前缀（三行）：7 地 × 昼夜各 1 = 14 条。
+    q0_full = [r for r in recs if r["question"] == "你在什么地方。"
+               and r["memory_prefix"].count("\n") == 3]
+    assert len(q0_full) == 14
+    assert {r["state"]["loc"] for r in q0_full} == {
+        "花果山", "水帘洞", "高老庄", "流沙河", "取经路", "南海", "天宫"}
+    # Q3 昼夜各 7 条，且同地点同随身构成最小对。
+    q3_day = [r for r in recs if r["question"] == "现在是白天还是夜晚。"
+              and "白天" in r["answer"]]
+    q3_night = [r for r in recs if r["question"] == "现在是白天还是夜晚。"
+                and "夜晚" in r["answer"]]
+    assert len(q3_day) == 7 and len(q3_night) == 7
+    for loc in ["花果山", "水帘洞", "高老庄", "流沙河", "取经路", "南海", "天宫"]:
+        d = [r for r in q3_day if r["state"]["loc"] == loc]
+        n = [r for r in q3_night if r["state"]["loc"] == loc]
+        assert len(d) == 1 and len(n) == 1, loc
+        assert d[0]["state"]["carried"] == n[0]["state"]["carried"]
