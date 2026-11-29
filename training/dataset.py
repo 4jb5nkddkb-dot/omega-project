@@ -79,6 +79,7 @@ WORLD_RECORD_FILES = (
     "chunk8_drills.jsonl",  # 第 8 块：Q0 平衡 + Q3 昼夜 + 因果原态（2026-11-24，133 条，见 docs/CHUNK8_DIAGNOSIS.md）
     "chunk9_drills.jsonl",  # 第 9 块：带记忆前缀 25 条（环语境，见 docs/CHUNK9_DIAGNOSIS.md）；裸 Q3/Q2/Q0 0 条（数据已完备，不再加同类记录）
     "chunk10_drills.jsonl",  # 第 10 块：带记忆前缀 56 条（7 地 × 昼夜 × Q0/Q1/Q2/Q3；Q0 带 [Q1,Q2,Q3] 前缀 14 条破高老庄默认，Q3 昼夜最小对 7 组；见 docs/CHUNK10_DIAGNOSIS.md）
+    "chunk11_drills.jsonl",  # 第 11 块：答后稳住 48 条（裸 42 + 记忆前缀 6；答案区两遍正确答案，专盯 s3000“首句对、续句翻车”；Q1 0 条；见 docs/CHUNK11_DIAGNOSIS.md）
 )
 
 _ZH = "零一二三四五六七八九十"

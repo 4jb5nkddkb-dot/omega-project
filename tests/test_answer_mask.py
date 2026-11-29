@@ -76,6 +76,18 @@ def _chunk9_records():
     return recs
 
 
+def _chunk11_records():
+    recs = []
+    for line in (Path(__file__).resolve().parent.parent
+                 / "data" / "processed" / "chunk11_drills.jsonl").read_text(
+                     encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            assert rec["text"][rec["answer_start"]:] == rec["answer"]
+            recs.append(rec)
+    return recs
+
+
 def _chunk10_records():
     recs = []
     for line in (Path(__file__).resolve().parent.parent
@@ -99,6 +111,8 @@ def test_world_mask_aligns_and_includes_drills():
     assert len(_chunk9_records()) == 25
     assert "chunk10_drills.jsonl" in WORLD_RECORD_FILES
     assert len(_chunk10_records()) == 56
+    assert "chunk11_drills.jsonl" in WORLD_RECORD_FILES
+    assert len(_chunk11_records()) == 48
     tok = _tok()
     ids, masks = domain_texts(tok, paths=live_corpus_paths(),
                               return_answer_masks=True)
@@ -226,3 +240,55 @@ def test_chunk10_memory_prefix_format():
         n = [r for r in q3_night if r["state"]["loc"] == loc]
         assert len(d) == 1 and len(n) == 1, loc
         assert d[0]["state"]["carried"] == n[0]["state"]["carried"]
+
+
+def test_chunk11_answer_stability_format():
+    """第 11 块：48 条，答案区是正确答案的两遍（答后稳住，专盯 s3000
+    “首句对、续句翻车”）；A 组裸格式 42 条（Q0 14、Q2 空/非空各 7、
+    Q3 昼夜各 7），B 组记忆前缀 6 条（S0 3 条 + 失败态 Q0 前缀 3 条）；
+    Q1 0 条（探针 Q1 是 16 token 预算问题，环 Q1 已 3/3）。
+    记忆前缀行仍用单遍答案（与环缓存一致），只有答案区是两遍。"""
+    recs = _chunk11_records()
+    assert len(recs) == 48
+    questions = ["你在什么地方。", "在场人物有谁。",
+                 "随身物品有什么。", "现在是白天还是夜晚。"]
+    for r in recs:
+        ans = r["answer"]
+        assert ans.count("。") == 2, f"答案区应恰为两句：{r['text'][:80]!r}"
+        assert ans[:len(ans) // 2] == ans[len(ans) // 2:], \
+            f"答案区两遍必须相同：{r['text'][:80]!r}"
+        assert r["text"][r["answer_start"]:] == ans
+        prefix = r["memory_prefix"]
+        if prefix:
+            assert r["text"].startswith(prefix)
+            assert prefix.endswith("\n")
+            for line in prefix.rstrip("\n").split("\n"):
+                assert any(line.startswith(q) for q in questions)
+                assert line.endswith("。")
+                assert len(line) <= 64
+                # 前缀行 = 提问 + 单遍答案，共 2 个句号，不是两遍答案。
+                assert line.count("。") == 2, f"前缀行不应含两遍答案：{line!r}"
+    bare = [r for r in recs if not r["memory_prefix"]]
+    prefixed = [r for r in recs if r["memory_prefix"]]
+    assert len(bare) == 42 and len(prefixed) == 6
+    assert len([r for r in bare if r["question"] == questions[0]]) == 14
+    assert len([r for r in bare if r["question"] == questions[2]
+                and r["state"]["carried"] == []]) == 7
+    assert len([r for r in bare if r["question"] == questions[2]
+                and r["state"]["carried"] != []]) == 7
+    assert len([r for r in bare if r["question"] == questions[3]
+                and "白天" in r["answer"]]) == 7
+    assert len([r for r in bare if r["question"] == questions[3]
+                and "夜晚" in r["answer"]]) == 7
+    assert not [r for r in recs if r["question"] == questions[1]], \
+        "第 11 块不加 Q1 记录"
+    s0 = [r for r in prefixed if r["state"]["loc"] == "取经路"
+          and r["state"]["time_step"] == 0]
+    assert len(s0) == 3
+    assert {r["question"] for r in s0} == {questions[0], questions[2],
+                                           questions[3]}
+    fail = [r for r in prefixed
+            if r["state"]["loc"] in ("水帘洞", "天宫", "南海")]
+    assert len(fail) == 3
+    assert all(r["memory_prefix"].count("\n") == 3 for r in fail)
+    assert all(r["question"] == questions[0] for r in fail)
