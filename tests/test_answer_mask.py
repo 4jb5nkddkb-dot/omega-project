@@ -88,6 +88,18 @@ def _chunk11_records():
     return recs
 
 
+def _chunk12_records():
+    recs = []
+    for line in (Path(__file__).resolve().parent.parent
+                 / "data" / "processed" / "chunk12_drills.jsonl").read_text(
+                     encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            assert rec["text"][rec["answer_start"]:] == rec["answer"]
+            recs.append(rec)
+    return recs
+
+
 def _chunk10_records():
     recs = []
     for line in (Path(__file__).resolve().parent.parent
@@ -113,6 +125,8 @@ def test_world_mask_aligns_and_includes_drills():
     assert len(_chunk10_records()) == 56
     assert "chunk11_drills.jsonl" in WORLD_RECORD_FILES
     assert len(_chunk11_records()) == 48
+    assert "chunk12_drills.jsonl" in WORLD_RECORD_FILES
+    assert len(_chunk12_records()) == 48
     tok = _tok()
     ids, masks = domain_texts(tok, paths=live_corpus_paths(),
                               return_answer_masks=True)
@@ -292,3 +306,101 @@ def test_chunk11_answer_stability_format():
     assert len(fail) == 3
     assert all(r["memory_prefix"].count("\n") == 3 for r in fail)
     assert all(r["question"] == questions[0] for r in fail)
+
+
+def test_chunk12_probe_state_format():
+    """第 12 块：48 条，答案区是正确答案的两遍（答后稳住，形式与第 11 块
+    相同）；内容换成探针态直击：A1 裸 Q0 精确态 7 条（7 地 × 第 2 步、
+    随身 []）、A2 寄存器 Q0 精确态 7 条（同态、register_line 前置）、
+    A3 Q3 昼夜边界对 14 条（step 3 白天 + step 4 夜晚）、A4 Q3 昼夜
+    边界对 14 条（step 7 夜晚 + step 8 白天）、A5 Q3 探针精确态 1 条
+    （取经路 step 2 白天随身 []）、B 组记忆前缀 5 条（天宫 Q0 ×2、
+    取经路 Q3 ×2、S0 Q3 ×1）；Q1 0 条（探针 Q1 是 16 token 预算问题，
+    环 Q1 已 3/3）。记忆前缀行仍用单遍答案（与环缓存一致），只有
+    答案区是两遍。恰 1 条与 chunk11 文本相同（流沙河 Q0 裸 step 2，
+    第 11 块轮转随身恰好撞上 []）。"""
+    recs = _chunk12_records()
+    assert len(recs) == 48
+    questions = ["你在什么地方。", "在场人物有谁。",
+                 "随身物品有什么。", "现在是白天还是夜晚。"]
+    locs = ["花果山", "水帘洞", "高老庄", "流沙河", "取经路", "南海", "天宫"]
+    for r in recs:
+        ans = r["answer"]
+        assert ans.count("。") == 2, f"答案区应恰为两句：{r['text'][:80]!r}"
+        assert ans[:len(ans) // 2] == ans[len(ans) // 2:], \
+            f"答案区两遍必须相同：{r['text'][:80]!r}"
+        assert r["text"][r["answer_start"]:] == ans
+        assert r["state"]["carried"] == [], \
+            f"第 12 块全部随身 []（探针态）：{r['text'][:80]!r}"
+        prefix = r["memory_prefix"]
+        if prefix:
+            assert r["text"].startswith(prefix)
+            assert prefix.endswith("\n")
+            for line in prefix.rstrip("\n").split("\n"):
+                assert any(line.startswith(q) for q in questions)
+                assert line.endswith("。")
+                assert len(line) <= 64
+                # 前缀行 = 提问 + 单遍答案，共 2 个句号，不是两遍答案。
+                assert line.count("。") == 2, f"前缀行不应含两遍答案：{line!r}"
+    bare = [r for r in recs if not r["memory_prefix"]]
+    prefixed = [r for r in recs if r["memory_prefix"]]
+    assert len(bare) == 43 and len(prefixed) == 5
+    # A1：裸 Q0 精确态 7 条（7 地 × step 2，随身 []）。
+    a1 = [r for r in bare if "register_line" not in r
+          and r["question"] == questions[0]]
+    assert len(a1) == 7
+    assert {r["state"]["loc"] for r in a1} == set(locs)
+    assert all(r["state"]["time_step"] == 2 for r in a1)
+    # A2：寄存器 Q0 精确态 7 条（同态，register_line 前置）。
+    a2 = [r for r in bare if "register_line" in r]
+    assert len(a2) == 7
+    assert {r["state"]["loc"] for r in a2} == set(locs)
+    assert all(r["state"]["time_step"] == 2 for r in a2)
+    assert all(r["question"] == questions[0] for r in a2)
+    assert all(r["text"].startswith(r["register_line"] + "\n") for r in a2)
+    assert all(r["register_line"] == f"你在{r['state']['loc']}。"
+               for r in a2)
+    # A3/A4：Q3 边界对各 14 条（step 3/4 与 step 7/8）。
+    a3 = [r for r in bare if r["question"] == questions[3]
+          and r["state"]["time_step"] in (3, 4)]
+    a4 = [r for r in bare if r["question"] == questions[3]
+          and r["state"]["time_step"] in (7, 8)]
+    assert len(a3) == 14 and len(a4) == 14
+    assert len([r for r in a3 if "白天" in r["answer"]]) == 7
+    assert len([r for r in a3 if "夜晚" in r["answer"]]) == 7
+    assert len([r for r in a4 if "白天" in r["answer"]]) == 7
+    assert len([r for r in a4 if "夜晚" in r["answer"]]) == 7
+    # A5：Q3 探针精确态 1 条（取经路 step 2 白天随身 []）。
+    a5 = [r for r in bare if r["question"] == questions[3]
+          and r["state"]["time_step"] == 2]
+    assert len(a5) == 1
+    assert a5[0]["state"] == {"loc": "取经路", "time_step": 2, "carried": []}
+    assert a5[0]["answer"] == "现在是白天。现在是白天。"
+    # B 组 5 条：天宫 Q0 ×2、取经路 Q3 ×2、S0 Q3 ×1。
+    tg = [r for r in prefixed if r["state"]["loc"] == "天宫"]
+    assert len(tg) == 2
+    assert all(r["question"] == questions[0] for r in tg)
+    assert {r["state"]["time_step"] for r in tg} == {2, 5}
+    assert all(r["memory_prefix"].count("\n") == 3 for r in tg)
+    q3pre = [r for r in prefixed if r["state"]["loc"] == "取经路"
+             and r["state"]["time_step"] == 2]
+    assert len(q3pre) == 2
+    assert all(r["question"] == questions[3] for r in q3pre)
+    assert {r["memory_prefix"].count("\n") for r in q3pre} == {2, 3}
+    s0 = [r for r in prefixed if r["state"]["loc"] == "取经路"
+          and r["state"]["time_step"] == 0]
+    assert len(s0) == 1
+    assert s0[0]["question"] == questions[3]
+    assert s0[0]["memory_prefix"].count("\n") == 2
+    assert not [r for r in recs if r["question"] == questions[1]], \
+        "第 12 块不加 Q1 记录"
+    # 恰 1 条与 chunk11 文本相同（流沙河 Q0 裸 step 2）。
+    c11 = {json.loads(l)["text"] for l in
+           (Path(__file__).resolve().parent.parent
+            / "data" / "processed" / "chunk11_drills.jsonl").read_text(
+                encoding="utf-8").splitlines() if l.strip()}
+    overlap = [r for r in recs if r["text"] in c11]
+    assert len(overlap) == 1, f"与 chunk11 重叠应恰为 1 条，实得 {len(overlap)}"
+    assert overlap[0]["state"] == {"loc": "流沙河", "time_step": 2,
+                                   "carried": []}
+    assert overlap[0]["question"] == questions[0]
