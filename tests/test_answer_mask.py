@@ -127,6 +127,8 @@ def test_world_mask_aligns_and_includes_drills():
     assert len(_chunk11_records()) == 48
     assert "chunk12_drills.jsonl" in WORLD_RECORD_FILES
     assert len(_chunk12_records()) == 48
+    assert "chunk13_drills.jsonl" in WORLD_RECORD_FILES
+    assert len(_chunk13_records()) == 3
     tok = _tok()
     ids, masks = domain_texts(tok, paths=live_corpus_paths(),
                               return_answer_masks=True)
@@ -257,20 +259,19 @@ def test_chunk10_memory_prefix_format():
 
 
 def test_chunk11_answer_stability_format():
-    """第 11 块：48 条，答案区是正确答案的两遍（答后稳住，专盯 s3000
-    “首句对、续句翻车”）；A 组裸格式 42 条（Q0 14、Q2 空/非空各 7、
-    Q3 昼夜各 7），B 组记忆前缀 6 条（S0 3 条 + 失败态 Q0 前缀 3 条）；
-    Q1 0 条（探针 Q1 是 16 token 预算问题，环 Q1 已 3/3）。
-    记忆前缀行仍用单遍答案（与环缓存一致），只有答案区是两遍。"""
+    """第 11 块：48 条，原设计答案区是正确答案的两遍（答后稳住，专盯 s3000
+    “首句对、续句翻车”）；第 13 块退役双句（单双监督冲突，见
+    docs/CHUNK13_DIAGNOSIS.md），现为单句。A 组裸格式 42 条（Q0 14、
+    Q2 空/非空各 7、Q3 昼夜各 7），B 组记忆前缀 6 条（S0 3 条 +
+    失败态 Q0 前缀 3 条）；Q1 0 条（探针 Q1 是 16 token 预算问题，
+    环 Q1 已 3/3）。记忆前缀行仍用单遍答案（与环缓存一致）。"""
     recs = _chunk11_records()
     assert len(recs) == 48
     questions = ["你在什么地方。", "在场人物有谁。",
                  "随身物品有什么。", "现在是白天还是夜晚。"]
     for r in recs:
         ans = r["answer"]
-        assert ans.count("。") == 2, f"答案区应恰为两句：{r['text'][:80]!r}"
-        assert ans[:len(ans) // 2] == ans[len(ans) // 2:], \
-            f"答案区两遍必须相同：{r['text'][:80]!r}"
+        assert ans.count("。") == 1, f"答案区应恰为单句（第 13 块退役双句）：{r['text'][:80]!r}"
         assert r["text"][r["answer_start"]:] == ans
         prefix = r["memory_prefix"]
         if prefix:
@@ -309,16 +310,16 @@ def test_chunk11_answer_stability_format():
 
 
 def test_chunk12_probe_state_format():
-    """第 12 块：48 条，答案区是正确答案的两遍（答后稳住，形式与第 11 块
-    相同）；内容换成探针态直击：A1 裸 Q0 精确态 7 条（7 地 × 第 2 步、
+    """第 12 块：48 条，原设计答案区是正确答案的两遍（答后稳住，形式与第 11 块
+    相同）；第 13 块退役双句（单双监督冲突，见 docs/CHUNK13_DIAGNOSIS.md），
+    现为单句。内容是探针态直击：A1 裸 Q0 精确态 7 条（7 地 × 第 2 步、
     随身 []）、A2 寄存器 Q0 精确态 7 条（同态、register_line 前置）、
     A3 Q3 昼夜边界对 14 条（step 3 白天 + step 4 夜晚）、A4 Q3 昼夜
     边界对 14 条（step 7 夜晚 + step 8 白天）、A5 Q3 探针精确态 1 条
     （取经路 step 2 白天随身 []）、B 组记忆前缀 5 条（天宫 Q0 ×2、
     取经路 Q3 ×2、S0 Q3 ×1）；Q1 0 条（探针 Q1 是 16 token 预算问题，
-    环 Q1 已 3/3）。记忆前缀行仍用单遍答案（与环缓存一致），只有
-    答案区是两遍。恰 1 条与 chunk11 文本相同（流沙河 Q0 裸 step 2，
-    第 11 块轮转随身恰好撞上 []）。"""
+    环 Q1 已 3/3）。记忆前缀行仍用单遍答案（与环缓存一致）。恰 1 条与
+    chunk11 文本相同（流沙河 Q0 裸 step 2，第 11 块轮转随身恰好撞上 []）。"""
     recs = _chunk12_records()
     assert len(recs) == 48
     questions = ["你在什么地方。", "在场人物有谁。",
@@ -326,9 +327,7 @@ def test_chunk12_probe_state_format():
     locs = ["花果山", "水帘洞", "高老庄", "流沙河", "取经路", "南海", "天宫"]
     for r in recs:
         ans = r["answer"]
-        assert ans.count("。") == 2, f"答案区应恰为两句：{r['text'][:80]!r}"
-        assert ans[:len(ans) // 2] == ans[len(ans) // 2:], \
-            f"答案区两遍必须相同：{r['text'][:80]!r}"
+        assert ans.count("。") == 1, f"答案区应恰为单句（第 13 块退役双句）：{r['text'][:80]!r}"
         assert r["text"][r["answer_start"]:] == ans
         assert r["state"]["carried"] == [], \
             f"第 12 块全部随身 []（探针态）：{r['text'][:80]!r}"
@@ -375,7 +374,7 @@ def test_chunk12_probe_state_format():
           and r["state"]["time_step"] == 2]
     assert len(a5) == 1
     assert a5[0]["state"] == {"loc": "取经路", "time_step": 2, "carried": []}
-    assert a5[0]["answer"] == "现在是白天。现在是白天。"
+    assert a5[0]["answer"] == "现在是白天。"
     # B 组 5 条：天宫 Q0 ×2、取经路 Q3 ×2、S0 Q3 ×1。
     tg = [r for r in prefixed if r["state"]["loc"] == "天宫"]
     assert len(tg) == 2
@@ -404,3 +403,45 @@ def test_chunk12_probe_state_format():
     assert overlap[0]["state"] == {"loc": "流沙河", "time_step": 2,
                                    "carried": []}
     assert overlap[0]["question"] == questions[0]
+
+
+def _chunk13_records():
+    recs = []
+    for line in (Path(__file__).resolve().parent.parent
+                 / "data" / "processed" / "chunk13_drills.jsonl").read_text(
+                     encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            assert rec["text"][rec["answer_start"]:] == rec["answer"]
+            recs.append(rec)
+    return recs
+
+
+def test_chunk13_cleanup_format():
+    """第 13 块：清理包 3 条（第 12 块仅有的 3 条全新提示记录，单句版：
+    天宫 Q0 记忆前缀第 2/5 步、取经路 Q3 记忆前缀第 2 步；底座 s3600）。
+    全库按完整提示键无冲突（第 13 块退役双句、清零约 70 个单双监督冲突；
+    见 docs/CHUNK13_DIAGNOSIS.md）。"""
+    assert "chunk13_drills.jsonl" in WORLD_RECORD_FILES
+    recs = _chunk13_records()
+    assert len(recs) == 3
+    for r in recs:
+        assert r["answer"].count("。") == 1, f"第 13 块答案应为单句：{r['text'][:80]!r}"
+    assert {(r["state"]["loc"], r["state"]["time_step"], r["question"])
+            for r in recs} == {
+        ("天宫", 2, "你在什么地方。"), ("天宫", 5, "你在什么地方。"),
+        ("取经路", 2, "现在是白天还是夜晚。")}
+    # 全库（清理后）按完整提示键无冲突：同一提示只对应一种答案。
+    proc = Path(__file__).resolve().parent.parent / "data" / "processed"
+    bykey = {}
+    for name in WORLD_RECORD_FILES:
+        for line in (proc / name).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if "answer_start" not in r:
+                continue
+            key = r["text"][:r["answer_start"]]
+            if key in bykey:
+                assert bykey[key] == r["answer"], f"冲突提示：{key[:80]!r}"
+            bykey[key] = r["answer"]
