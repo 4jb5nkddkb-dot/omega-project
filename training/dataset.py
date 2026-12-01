@@ -82,6 +82,7 @@ WORLD_RECORD_FILES = (
     "chunk11_drills.jsonl",  # 第 11 块：答后稳住 48 条（裸 42 + 记忆前缀 6；答案区两遍正确答案，专盯 s3000“首句对、续句翻车”；Q1 0 条；见 docs/CHUNK11_DIAGNOSIS.md）
     "chunk12_drills.jsonl",  # 第 12 块：探针态直击 48 条（裸 Q0 精确态 7 + 寄存器 Q0 精确态 7 + Q3 昼夜边界对 28 + Q3 探针态 1 + 记忆前缀 5；答案区两遍，专盯 s3300 Q3 探针与天宫 Q0；Q1 0 条；见 docs/CHUNK12_DIAGNOSIS.md）
     "chunk13_drills.jsonl",  # 第 13 块：清理包 3 条（第 12 块仅有的 3 条全新提示记录，单句版：天宫 Q0 记忆前缀第 2/5 步、取经路 Q3 记忆前缀第 2 步；底座 s3600；双句退役、全库约 70 个冲突清零，见 docs/CHUNK13_DIAGNOSIS.md）
+    "chunk14_drills.jsonl",  # 第 14 块：Q2 随身 16 条（裸最小对 4 + 环缓存态 4 + 他地对比 6 + 多件随身 2；6 新 + 10 加权；空 7 非空 9；单句版；底座 s3900；另坍缩 read_drills 25 条两句 Q2 答案为单句，见 docs/CHUNK14_DESIGN.md）
 )
 
 _ZH = "零一二三四五六七八九十"

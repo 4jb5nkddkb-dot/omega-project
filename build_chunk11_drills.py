@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# 警告：本脚本是第 11 块的历史生成器，仍按清理前的旧格式生成记录
+# （答案区两遍正确答案；Q1 人名顺序已在下方 answer_for 里修正为
+# canonical 孙悟空-first）。请勿直接重跑本脚本生成新记录——重跑会
+# 造出与清理后全库冲突的双句答案与旧顺序 Q1 前缀。
+# 如需生成同类记录，参照 chunk14_prep_draft/build_chunk14.py 的单句格式。
 """生成第 11 块教学记录（chunk 11 用，s3000 -> s3300）。
 
 重新设计（不是第 10 块的同类记录再来一批）。第 10 块结果与诊断：
@@ -137,7 +142,7 @@ def answer_for(state, qi):
     if qi == 0:
         return f"你在{loc}。"
     if qi == 1:
-        chars = ["唐僧", "孙悟空", "猪八戒", "沙僧", "白龙马"]
+        chars = ["孙悟空", "唐僧", "猪八戒", "沙僧", "白龙马"]
         if loc == "南海":
             chars.append("观音")
         return "在场人物" + "、".join(chars) + "。"

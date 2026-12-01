@@ -445,3 +445,43 @@ def test_chunk13_cleanup_format():
             if key in bykey:
                 assert bykey[key] == r["answer"], f"冲突提示：{key[:80]!r}"
             bykey[key] = r["answer"]
+
+
+def _chunk14_records():
+    recs = []
+    for line in (Path(__file__).resolve().parent.parent
+                 / "data" / "processed" / "chunk14_drills.jsonl").read_text(
+                     encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            assert rec["text"][rec["answer_start"]:] == rec["answer"]
+            recs.append(rec)
+    return recs
+
+
+def test_chunk14_q2_carried_format():
+    """第 14 块：Q2 随身 16 条（裸最小对 4 + 环缓存态 4 + 他地对比 6 +
+    多件随身 2；6 新 + 10 加权；空 7 非空 9；单句版；底座 s3900）。
+    全库按完整提示键无冲突（含坍缩后的 read_drills 25 条 Q2 单句；
+    见 docs/CHUNK14_DESIGN.md）。"""
+    assert "chunk14_drills.jsonl" in WORLD_RECORD_FILES
+    recs = _chunk14_records()
+    assert len(recs) == 16
+    for r in recs:
+        assert r["question"] == "随身物品有什么。", f"第 14 块应全为 Q2：{r['text'][:80]!r}"
+        assert r["answer"].count("。") == 1, f"第 14 块答案应为单句：{r['text'][:80]!r}"
+    assert sum(1 for r in recs if r["answer"] == "随身物品无。") == 7
+    # 全库按完整提示键无冲突：同一提示只对应一种答案。
+    proc = Path(__file__).resolve().parent.parent / "data" / "processed"
+    bykey = {}
+    for name in WORLD_RECORD_FILES:
+        for line in (proc / name).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if "answer_start" not in r:
+                continue
+            key = r["text"][:r["answer_start"]]
+            if key in bykey:
+                assert bykey[key] == r["answer"], f"冲突提示：{key[:80]!r}"
+            bykey[key] = r["answer"]
