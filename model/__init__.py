@@ -5,6 +5,7 @@ from model.checkpoint import (
     last_checkpoint_path,
     load_checkpoint,
     read_checkpoint_meta,
+    resolve_checkpoint_path,
     save_checkpoint,
 )
 from model.feedforward import FeedForward, GELUFeedForward, SwiGLU
@@ -22,5 +23,6 @@ __all__ = [
     "save_checkpoint",
     "load_checkpoint",
     "read_checkpoint_meta",
+    "resolve_checkpoint_path",
     "last_checkpoint_path",
 ]

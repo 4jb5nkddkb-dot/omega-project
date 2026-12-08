@@ -19,8 +19,8 @@ def _load_tok():
 
 def test_vocab_size_is_4622():
     tok, vocab = _load_tok()
-    assert len(vocab["chars"]) == 4619
-    assert tok.vocab_size == 4622  # 4619 字 + BOS/EOS/UNK
+    assert len(vocab["chars"]) == 4621  # 4619 原始 + <reasoning> + <world>
+    assert tok.vocab_size == 4624  # 4621 字符 + BOS/EOS/UNK
 
 
 def test_special_ids():

@@ -12,6 +12,9 @@ out/
 # Python 字节码与缓存
 __pycache__/
 *.pyc
+.pytest_cache/
+.coverage
+htmlcov/
 
 # 虚拟环境
 .venv/

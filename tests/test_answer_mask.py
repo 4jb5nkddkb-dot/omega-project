@@ -441,6 +441,9 @@ def test_chunk13_cleanup_format():
             r = json.loads(line)
             if "answer_start" not in r:
                 continue
+            # answer_start=0 的记录（全序列 loss）没有具体的提示键，跳过冲突检查
+            if r["answer_start"] == 0:
+                continue
             key = r["text"][:r["answer_start"]]
             if key in bykey:
                 assert bykey[key] == r["answer"], f"冲突提示：{key[:80]!r}"
@@ -480,6 +483,72 @@ def test_chunk14_q2_carried_format():
                 continue
             r = json.loads(line)
             if "answer_start" not in r:
+                continue
+            # answer_start=0 的记录（全序列 loss）没有具体的提示键，跳过冲突检查
+            if r["answer_start"] == 0:
+                continue
+            key = r["text"][:r["answer_start"]]
+            if key in bykey:
+                assert bykey[key] == r["answer"], f"冲突提示：{key[:80]!r}"
+            bykey[key] = r["answer"]
+
+def _chunk15_records():
+    recs = []
+    for line in (Path(__file__).resolve().parent.parent
+                 / "data" / "processed" / "chunk15_gated_drills.jsonl").read_text(
+                      encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            assert rec["text"][rec["answer_start"]:] == rec["answer"]
+            recs.append(rec)
+    return recs
+
+
+def test_chunk15_gated_format():
+    """第 15 块：门控域标签 116 条（reasoning 56 + world 56 + control 4）。
+    结构：
+    - reasoning QA: 56 条（7 地 × 4 题 × 2 步数），标签 <reasoning>
+    - world 工具: 56 条（7 地 × 4 工具 × 2 步数），标签 <world>
+    - control: 4 条（经典/代码/对话/常识），标签 <reasoning>
+    所有记录带显式域标签 <reasoning>/<world>，BOS 后插入，
+    answer_start 正确指向答案区（域标签在 prompt 中，不计 loss）。
+    全库按完整提示键无冲突。"""
+    assert "chunk15_gated_drills.jsonl" in WORLD_RECORD_FILES
+    recs = _chunk15_records()
+    assert len(recs) == 116
+    # 域分布
+    by_domain = {}
+    for r in recs:
+        d = r.get("domain", "unknown")
+        by_domain[d] = by_domain.get(d, 0) + 1
+    assert by_domain.get("reasoning", 0) == 56
+    assert by_domain.get("world", 0) == 56
+    assert by_domain.get("经典", 0) == 1
+    assert by_domain.get("代码", 0) == 1
+    assert by_domain.get("对话", 0) == 1
+    assert by_domain.get("常识", 0) == 1
+    # 域标签检查
+    for r in recs:
+        text = r["text"]
+        if r.get("domain") in ("reasoning", "经典", "代码", "对话", "常识"):
+            assert text.startswith("<reasoning>\n"), f"推理域应以 <reasoning> 开头: {text[:50]!r}"
+        elif r.get("domain") == "world":
+            assert text.startswith("<world>\n"), f"世界域应以 <world> 开头: {text[:50]!r}"
+    # answer_start 正确性
+    for r in recs:
+        assert r["text"][r["answer_start"]:] == r["answer"]
+    # 全库无冲突
+    proc = Path(__file__).resolve().parent.parent / "data" / "processed"
+    bykey = {}
+    for name in WORLD_RECORD_FILES:
+        for line in (proc / name).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if "answer_start" not in r:
+                continue
+            # answer_start=0 的记录（全序列 loss）没有具体的提示键，跳过冲突检查
+            if r["answer_start"] == 0:
                 continue
             key = r["text"][:r["answer_start"]]
             if key in bykey:

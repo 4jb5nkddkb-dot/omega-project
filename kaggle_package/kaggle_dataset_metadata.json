@@ -1,0 +1,10 @@
+{
+  "title": "Omega Gated Checkpoints",
+  "id": "<your-kaggle-username>/omega-gated-checkpoints",
+  "licenses": [{"name": "CC0-1.0"}],
+  "description": "Gated dual-brain model checkpoints (.pt/.npz) for Omega project. Contains generalist3_d1024_s600.pt, s900.pt, etc.",
+  "resources": [
+    {"path": "generalist3_d1024_s600.pt", "description": "Gated d1024 step 600 checkpoint"},
+    {"path": "generalist3_d1024_s900.pt", "description": "Gated d1024 step 900 checkpoint (after chunk 15)"}
+  ]
+}

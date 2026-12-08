@@ -74,58 +74,8 @@ from training.optimizer import build_optimizer, clip_grad_norm, lr_at
 
 __all__ = ["train", "main"]
 
-# --- 检查点读写：优先用 model/checkpoint.py（合同规定的 canonical 位置）；
-# Agent A 还没落地时用本地同格式实现顶上，行为完全一致。---
-try:
-    from model.checkpoint import (last_checkpoint_path, load_checkpoint,
-                                  save_checkpoint)
-except Exception:  # pragma: no cover - model/ 还在并行开发时
-    def last_checkpoint_path(path):
-        p = Path(path)
-        return p.with_name(f"{p.stem}_last{p.suffix}")
-
-    def save_checkpoint(model, optimizer, path, step, extra, rng_state=None):
-        opt_state = None
-        if optimizer is not None:
-            opt_state = _optimizer_to_numpy_style(model, optimizer)
-        payload = {
-            "model": {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
-            "optimizer": opt_state,
-            "step": int(step),
-            "config": model.config() if hasattr(model, "config") else {},
-            "extra": dict(extra or {}),
-            "rng_state": rng_state,
-        }
-        target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(payload, target)
-
-    def load_checkpoint(path):
-        return torch.load(path, map_location="cpu", weights_only=False)
-
-
-def _optimizer_to_numpy_style(model, optimizer):
-    """把 torch AdamW 的 state 转成检查点格式 {"m", "v", "t"}。
-
-    m/v 按参数名组织（= NumPy 版 optimizer.m/v 的键），t 取各参数
-    state["step"] 的最大值（正常训练里所有参数步数相同）。
-    注意：必须按参数对象本身映射，不能按序号——AdamW 的 param
-    group 顺序（ndim>=2 的 decay 组在前）与 named_parameters 的
-    顺序不同，按序号映射会把 state 赋给错的参数（2026-11-21
-    smoke 实测：exp_avg 形状对不上 grad 而报错）。
-    """
-    names_by_id = {id(p): n for n, p in model.named_parameters()}
-    m, v, t = {}, {}, 0
-    for group in optimizer.param_groups:
-        for p in group["params"]:
-            st = optimizer.state.get(p, {})
-            if "exp_avg" not in st:
-                continue
-            name = names_by_id[id(p)]
-            m[name] = st["exp_avg"].detach().cpu().clone()
-            v[name] = st["exp_avg_sq"].detach().cpu().clone()
-            t = max(t, int(torch.as_tensor(st["step"]).item()))
-    return {"m": m, "v": v, "t": int(t)}
+from model.checkpoint import (last_checkpoint_path, load_checkpoint,
+                              resolve_checkpoint_path, save_checkpoint)
 
 
 def _restore_optimizer_state(model, optimizer, opt_state):
@@ -309,7 +259,10 @@ def train(model, *, batch_fn=None, dataloader=None, steps=None,
     if save_every and checkpoint_path is None:
         print("save_every 已设但未给 checkpoint_path：不存断点")
         save_every = 0
-    periodic_path = last_checkpoint_path(checkpoint_path) if (checkpoint_path and save_every) else None
+    final_path = (resolve_checkpoint_path(checkpoint_path, end_step)
+                  if checkpoint_path else None)
+    latest_path = last_checkpoint_path(final_path) if final_path else None
+    periodic_path = latest_path if save_every else None
 
     scaler = None
     if use_amp:
@@ -417,18 +370,22 @@ def train(model, *, batch_fn=None, dataloader=None, steps=None,
         if csv_file:
             csv_file.close()
 
-    if checkpoint_path:
+    if final_path:
         extra = {"last_train_loss": float(last_loss),
                  "schedule_total_steps": schedule_total,
                  **(extra_meta or {})}
-        save_checkpoint(model, optimizer, checkpoint_path, completed_step, extra,
-                        _capture_rng_state())
+        rng_state = _capture_rng_state()
+        save_checkpoint(model, optimizer, final_path, completed_step, extra, rng_state)
+        # 正常结束也要更新 latest-state，不能让它停在上一个周期点。
+        save_checkpoint(model, optimizer, latest_path, completed_step, extra, rng_state)
     dt = time.time() - t0
     print(f"done: {steps} steps in {dt:.1f}s ({dt / max(steps, 1):.2f} s/step) "
-          f"-> {checkpoint_path}")
+          f"-> {final_path}")
     return {"optimizer": optimizer, "last_loss": last_loss,
             "completed_step": completed_step, "schedule_total": schedule_total,
-            "start_step": start_step}
+            "start_step": start_step,
+            "checkpoint_path": str(final_path) if final_path else None,
+            "last_checkpoint_path": str(latest_path) if latest_path else None}
 
 
 # ----------------------------------------------------------------------------

@@ -1,0 +1,7 @@
+torch==2.15.0+cu118
+torchvision==0.20.0+cu118
+torchaudio==2.15.0+cu118
+--index-url https://download.pytorch.org/whl/cu118
+numpy==1.26.4
+pyyaml==6.0.4
+pytest==9.2.0

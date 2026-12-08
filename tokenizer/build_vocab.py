@@ -53,116 +53,116 @@ FORCED = (
 
 
 def read_text(path):
-return Path(path).read_text(encoding="utf-8")
+    return Path(path).read_text(encoding="utf-8")
 
 
 def collect_sources(omega_chat: Path, dual_sft: Path):
-"""与旧脚本完全相同的源文件清单（只读，不改动源文件）。"""
-sources = {}
-sources["西游记"] = read_text(omega_chat / "Xiyouji.txt")
-main_py = [p for p in glob.glob(str(omega_chat / "**/*.py"), recursive=True)
-if "__pycache__" not in p
-and "/archive/" not in p and "/legacy/" not in p]
-sources["主线代码（26 文件）"] = "".join(read_text(p) for p in sorted(main_py))
-sources["对话试点"] = read_text(
-dual_sft / "generalist_corpus/dialogue_pilot.txt")
-world_text = []
-for name in ("world_tool_records_v8.jsonl", "self_report_records_full.jsonl"):
-for line in open(dual_sft / name, encoding="utf-8"):
-world_text.append(json.loads(line)["text"])
-sources["世界/自报记录文本"] = "\n".join(world_text)
-return sources
+    """与旧脚本完全相同的源文件清单（只读，不改动源文件）。"""
+    sources = {}
+    sources["西游记"] = read_text(omega_chat / "Xiyouji.txt")
+    main_py = [p for p in glob.glob(str(omega_chat / "**/*.py"), recursive=True)
+               if "__pycache__" not in p
+               and "/archive/" not in p and "/legacy/" not in p]
+    sources["主线代码（26 文件）"] = "".join(read_text(p) for p in sorted(main_py))
+    sources["对话试点"] = read_text(
+        dual_sft / "generalist_corpus/dialogue_pilot.txt")
+    world_text = []
+    for name in ("world_tool_records_v8.jsonl", "self_report_records_full.jsonl"):
+        for line in open(dual_sft / name, encoding="utf-8"):
+            world_text.append(json.loads(line)["text"])
+    sources["世界/自报记录文本"] = "\n".join(world_text)
+    return sources
 
 
 def build_chars(sources):
-"""源文本 → 排序后的字符表（与旧脚本相同的确定性算法）。"""
-counts = Counter()
-for text in sources.values():
-counts.update(text)
-banned = set("\u200b\u200c\u200d\u2060\ufeff\u00ad")
-observed = {c for c in counts if c not in banned
-and (c in "\n\t " or ord(c) >= 32)}
-forced_new = [c for c in FORCED if c not in observed]
-chars = sorted(observed | set(FORCED))
-return chars, observed, forced_new
+    """源文本 → 排序后的字符表（与旧脚本相同的确定性算法）。"""
+    counts = Counter()
+    for text in sources.values():
+        counts.update(text)
+    banned = set("\u200b\u200c\u200d\u2060\ufeff\u00ad")
+    observed = {c for c in counts if c not in banned
+                and (c in "\n\t " or ord(c) >= 32)}
+    forced_new = [c for c in FORCED if c not in observed]
+    chars = sorted(observed | set(FORCED))
+    return chars, observed, forced_new
 
 
 def build_report(chars, observed, forced_new, sources):
-stoi = {c: i + 3 for i, c in enumerate(chars)}
+    stoi = {c: i + 3 for i, c in enumerate(chars)}
 
-def encode(text):
-return [stoi.get(c, 2) for c in text]
+    def encode(text):
+        return [stoi.get(c, 2) for c in text]
 
-def decode(ids):
-return "".join(chars[i - 3] for i in ids if i >= 3)
+    def decode(ids):
+        return "".join(chars[i - 3] for i in ids if i >= 3)
 
-samples = {
-"经典": sources["西游记"][:60],
-"代码": "def add(a, b):\n return a + b # 加法",
-"对话": "用户：写个打招呼的代码。\n助手：print(\"你好\")，运行就打印你好。",
-"世界摘要": "世界状态。你在南海。在场人物孙悟空、唐僧、猪八戒、沙僧、白龙马、观音。可见物品紫金钵盂。随身物品无。时间第三步白天。",
-"工具调用": "《移动》花果山】《查看》】《拾取》蟠桃】《对话》孙悟空】",
-}
-acid = "def hello(name):\n print(\"hi\", name)\n x = 1 + 2 * 3\n return x # done\n"
-lines = []
-lines.append("# 全能新词表报告（试点）\n")
-lines.append(f"词表规模：{3 + len(chars)}（BOS/EOS/UNK ＋ {len(chars)} 字符）")
-lines.append(f"语料观测字符：{len(observed)}；强制新增：{len(forced_new)}"
-f"（{''.join(forced_new)}）")
-lines.append("")
-lines.append("## 来源规模")
-for name, text in sources.items():
-unk = sum(1 for c in text if c not in stoi)
-lines.append(f"- {name}：{len(text)} 字，词表外 {unk} 字"
-f"（{100.0 * unk / max(len(text), 1):.3f}%）")
-lines.append("")
-lines.append("## 分词验证（往返＝编码再解码还原原文）")
-for name, text in samples.items():
-rt = decode(encode(text))
-lines.append(f"- {name}：往返{'通过' if rt == text else '失败'}"
-f"（{len(text)} 字，UNK {sum(1 for c in text if c not in stoi)}）")
-acid_unk = sum(1 for c in acid if c not in stoi)
-acid_rt = decode(encode(acid))
-lines.append(f"- 代码酸测（专科词表曾 17/29 缺失）：UNK {acid_unk}，"
-f"往返{'通过' if acid_rt == acid else '失败'}")
-lines.append("")
-lines.append("## 说明")
-lines.append("- 试点词表小于 GENERALIST_PLAN.md 的 6000–8000 全轮目标，"
-"因为目前只有一个经典在内；更多经典进全轮语料时词表随之长大，"
-"这是预期，不是失败。")
-lines.append("- 频次门槛刻意不用：试点自己的训练文本不应被自己的词表打成 UNK。")
-return "\n".join(lines)
+    samples = {
+        "经典": sources["西游记"][:60],
+        "代码": "def add(a, b):\n    return a + b  # 加法",
+        "对话": "用户：写个打招呼的代码。\n助手：print(\"你好\")，运行就打印你好。",
+        "世界摘要": "世界状态。你在南海。在场人物孙悟空、唐僧、猪八戒、沙僧、白龙马、观音。可见物品紫金钵盂。随身物品无。时间第三步白天。",
+        "工具调用": "《移动》花果山】《查看》】《拾取》蟠桃】《对话》孙悟空】",
+    }
+    acid = "def hello(name):\n    print(\"hi\", name)\n    x = 1 + 2 * 3\n    return x # done\n"
+    lines = []
+    lines.append("# 全能新词表报告（试点）\n")
+    lines.append(f"词表规模：{3 + len(chars)}（BOS/EOS/UNK ＋ {len(chars)} 字符）")
+    lines.append(f"语料观测字符：{len(observed)}；强制新增：{len(forced_new)}"
+                 f"（{''.join(forced_new)}）")
+    lines.append("")
+    lines.append("## 来源规模")
+    for name, text in sources.items():
+        unk = sum(1 for c in text if c not in stoi)
+        lines.append(f"- {name}：{len(text)} 字，词表外 {unk} 字"
+                     f"（{100.0 * unk / max(len(text), 1):.3f}%）")
+    lines.append("")
+    lines.append("## 分词验证（往返＝编码再解码还原原文）")
+    for name, text in samples.items():
+        rt = decode(encode(text))
+        lines.append(f"- {name}：往返{'通过' if rt == text else '失败'}"
+                     f"（{len(text)} 字，UNK {sum(1 for c in text if c not in stoi)}）")
+    acid_unk = sum(1 for c in acid if c not in stoi)
+    acid_rt = decode(encode(acid))
+    lines.append(f"- 代码酸测（专科词表曾 17/29 缺失）：UNK {acid_unk}，"
+                 f"往返{'通过' if acid_rt == acid else '失败'}")
+    lines.append("")
+    lines.append("## 说明")
+    lines.append("- 试点词表小于 GENERALIST_PLAN.md 的 6000–8000 全轮目标，"
+                 "因为目前只有一个经典在内；更多经典进全轮语料时词表随之长大，"
+                 "这是预期，不是失败。")
+    lines.append("- 频次门槛刻意不用：试点自己的训练文本不应被自己的词表打成 UNK。")
+    return "\n".join(lines)
 
 
 def main():
-ap = argparse.ArgumentParser(description="构建全能字符词表（确定性，与旧脚本同输出）")
-ap.add_argument("--out", default=str(DEFAULT_OUT),
-help="词表 JSON 输出路径（默认 data/processed/generalist_vocab.json）")
-ap.add_argument("--report", default=str(DEFAULT_REPORT),
-help="验证报告输出路径（默认 data/processed/GENERALIST_VOCAB_REPORT.md）")
-ap.add_argument("--omega-chat",
-default=os.path.expanduser("~/workspace/omega-chat"),
-help="旧仓路径：西游记与主线代码来源（只读）")
-ap.add_argument("--dual-sft",
-default=os.path.expanduser("~/workspace/dual_sft"),
-help="旧仓路径：对话试点与世界记录来源（只读）")
-args = ap.parse_args()
+    ap = argparse.ArgumentParser(description="构建全能字符词表（确定性，与旧脚本同输出）")
+    ap.add_argument("--out", default=str(DEFAULT_OUT),
+                    help="词表 JSON 输出路径（默认 data/processed/generalist_vocab.json）")
+    ap.add_argument("--report", default=str(DEFAULT_REPORT),
+                    help="验证报告输出路径（默认 data/processed/GENERALIST_VOCAB_REPORT.md）")
+    ap.add_argument("--omega-chat",
+                    default=os.path.expanduser("~/workspace/omega-chat"),
+                    help="旧仓路径：西游记与主线代码来源（只读）")
+    ap.add_argument("--dual-sft",
+                    default=os.path.expanduser("~/workspace/dual_sft"),
+                    help="旧仓路径：对话试点与世界记录来源（只读）")
+    args = ap.parse_args()
 
-sources = collect_sources(Path(args.omega_chat), Path(args.dual_sft))
-chars, observed, forced_new = build_chars(sources)
+    sources = collect_sources(Path(args.omega_chat), Path(args.dual_sft))
+    chars, observed, forced_new = build_chars(sources)
 
-out_path = Path(args.out)
-out_path.parent.mkdir(parents=True, exist_ok=True)
-with open(out_path, "w", encoding="utf-8") as f:
-json.dump({"type": "char", "chars": chars}, f, ensure_ascii=False)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"type": "char", "chars": chars}, f, ensure_ascii=False)
 
-report = build_report(chars, observed, forced_new, sources)
-report_path = Path(args.report)
-report_path.parent.mkdir(parents=True, exist_ok=True)
-report_path.write_text(report, encoding="utf-8")
-print(report)
-print(f"wrote {out_path} ({3 + len(chars)} tokens)")
+    report = build_report(chars, observed, forced_new, sources)
+    report_path = Path(args.report)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(report, encoding="utf-8")
+    print(report)
+    print(f"wrote {out_path} ({3 + len(chars)} tokens)")
 
 
 if __name__ == "__main__":
-main()
+    main()

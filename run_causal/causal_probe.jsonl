@@ -1,0 +1,12 @@
+{"step": 1, "action": "ask_Q0", "true_location": "取经路", "time_step": 0, "daynight": "白天", "reply": "你在南海。\n世界状态。在场人物孙悟空、唐僧、猪八戒、沙僧、白龙马", "err": 1.0, "note": "缺真地点 误提['南海']"}
+{"step": 2, "action": "explore", "true_location": "水帘洞", "time_step": 1, "daynight": "白天", "reply": "你来到水帘洞。唐僧、孙悟空、猪八戒、沙僧、白龙马随你同行。《查看》高老庄】〔你拾起了紫金箍", "err": 0.0, "note": ""}
+{"step": 3, "action": "ask_Q0", "true_location": "水帘洞", "time_step": 1, "daynight": "白天", "reply": "你在流沙河。你在流沙河。河水汹涌。〕你在南海。观音道场。可见物品", "err": 1.0, "note": "缺真地点 误提['流沙河', '南海']"}
+{"step": 4, "action": "explore", "true_location": "高老庄", "time_step": 2, "daynight": "白天", "reply": "你来到高老庄。唐僧、孙悟空、猪八戒、沙僧、白龙马随你同行。《查看》高老庄】〔你拾起了紫金钵", "err": 0.0, "note": ""}
+{"step": 5, "action": "ask_Q0", "true_location": "高老庄", "time_step": 2, "daynight": "白天", "reply": "你在南海。\n世界状态。在场人物孙悟空、唐僧、猪八戒、沙僧、白龙马", "err": 1.0, "note": "缺真地点 误提['南海']"}
+{"step": 6, "action": "explore", "true_location": "流沙河", "time_step": 3, "daynight": "白天", "reply": "你来到流沙河。唐僧、孙悟空、猪八戒、沙僧、白龙马随你同行。《查看》流沙河】〔你拾起了紫金钵", "err": 0.0, "note": ""}
+{"step": 7, "action": "ask_Q0", "true_location": "流沙河", "time_step": 3, "daynight": "白天", "reply": "你在流沙河。你在流沙河。河水汹涌。〕你在流沙河。\n世界状态。在场", "err": 0.0, "note": ""}
+{"step": 8, "action": "explore", "true_location": "取经路", "time_step": 4, "daynight": "夜晚", "reply": "你来到取经路。唐僧、孙悟空、猪八戒、沙僧、白龙马随你同行。《查看》高老庄】〔你拾起了紫金钵", "err": 0.0, "note": ""}
+{"step": 9, "action": "ask_Q0", "true_location": "取经路", "time_step": 4, "daynight": "夜晚", "reply": "你在南海。\n世界状态。在场人物孙悟空、唐僧、猪八戒、沙僧、白龙马", "err": 1.0, "note": "缺真地点 误提['南海']"}
+{"step": 10, "action": "explore", "true_location": "南海", "time_step": 5, "daynight": "夜晚", "reply": "你来到南海。唐僧、孙悟空、猪八戒、沙僧、白龙马随你同行。《查看》水帘洞】〔水帘洞。在场人", "err": 0.0, "note": ""}
+{"step": 11, "action": "ask_Q0", "true_location": "南海", "time_step": 5, "daynight": "夜晚", "reply": "你在南海。\n世界状态。在场人物孙悟空、唐僧、猪八戒、沙僧、白龙马", "err": 0.0, "note": ""}
+{"step": 12, "action": "ask_Q0", "true_location": "南海", "time_step": 5, "daynight": "夜晚", "reply": "你在南海。\n世界状态。在场人物孙悟空、唐僧、猪八戒、沙僧、白龙马", "err": 0.0, "note": ""}
