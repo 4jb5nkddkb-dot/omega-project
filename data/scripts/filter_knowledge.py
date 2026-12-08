@@ -5,20 +5,25 @@
 规则（与 2026-10-30 定下的硬约束一致）：词表块内冻结，任何新文本
 必须先按现有 4622 词表过滤；句子含任一词表外字符则整句丢弃，
 绝不把生字换成 UNK 混进训练。
-输入：wiki_knowledge_raw.json（A，CC BY-SA 4.0）、
-      youxue_qionglin_raw.txt（B，Gutenberg 公版 #52269）。
-输出：knowledge_wiki.txt、knowledge_youxue.txt、
-      knowledge_provenance.md（出处与统计）。
+输入：data/processed/wiki_knowledge_raw.json（A，CC BY-SA 4.0）、
+      data/raw/youxue_qionglin_raw.txt（B，Gutenberg 公版 #52269）。
+输出：data/processed/knowledge_wiki.txt、data/processed/knowledge_youxue.txt、
+      data/processed/knowledge_provenance.md（出处与统计）。
+
+已适配新布局 data/：输入输出路径指向 data/raw/ 与 data/processed/。
 """
 import json
 import re
+from pathlib import Path
 
-HERE = "generalist_corpus"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+RAW = PROJECT_ROOT / "data" / "raw"
+PROCESSED = PROJECT_ROOT / "data" / "processed"
 SPLIT_RE = re.compile(r"(?<=[。！？；\n])")
 
 
 def load_vocab():
-    with open("generalist_vocab.json", encoding="utf-8") as f:
+    with open(PROCESSED / "generalist_vocab.json", encoding="utf-8") as f:
         meta = json.load(f)
     return set(meta["chars"])
 
@@ -46,7 +51,7 @@ def main():
     print(f"vocab chars: {len(vocab)}")
 
     # ---- A: 维基百科导言 ----
-    with open(f"{HERE}/wiki_knowledge_raw.json", encoding="utf-8") as f:
+    with open(PROCESSED / "wiki_knowledge_raw.json", encoding="utf-8") as f:
         articles = json.load(f)
     wiki_kept, wiki_dropped, wiki_raw = [], 0, 0
     wiki_used_articles = 0
@@ -62,7 +67,7 @@ def main():
             wiki_used_articles += 1
             wiki_kept.extend(kept)
             prov_lines.append(f"- {a['title']} — {a['url']}")
-    with open(f"{HERE}/knowledge_wiki.txt", "w", encoding="utf-8") as f:
+    with open(PROCESSED / "knowledge_wiki.txt", "w", encoding="utf-8") as f:
         f.write("\n".join(wiki_kept) + "\n")
     wiki_chars = sum(len(s) for s in wiki_kept)
     print(f"wiki: {len(articles)} articles, {wiki_used_articles} kept any, "
@@ -70,7 +75,7 @@ def main():
           f"{wiki_chars} chars, dropped {wiki_dropped} sentences")
 
     # ---- B: 幼学琼林（Gutenberg #52269，公版） ----
-    with open(f"{HERE}/youxue_qionglin_raw.txt", encoding="utf-8") as f:
+    with open(RAW / "youxue_qionglin_raw.txt", encoding="utf-8") as f:
         raw_text = f.read()
     start = raw_text.find("*** START OF THE PROJECT GUTENBERG EBOOK")
     if start >= 0:
@@ -83,14 +88,14 @@ def main():
     if end >= 0:
         raw_text = raw_text[:end]
     kept, dropped, raw_chars = keep_sentences(raw_text, vocab)
-    with open(f"{HERE}/knowledge_youxue.txt", "w", encoding="utf-8") as f:
+    with open(PROCESSED / "knowledge_youxue.txt", "w", encoding="utf-8") as f:
         f.write("\n".join(kept) + "\n")
     yx_chars = sum(len(s) for s in kept)
     print(f"youxue: raw {raw_chars} chars -> kept {len(kept)} sentences, "
           f"{yx_chars} chars, dropped {dropped} sentences")
 
     # ---- 出处 ----
-    with open(f"{HERE}/knowledge_provenance.md", "w",
+    with open(PROCESSED / "knowledge_provenance.md", "w",
               encoding="utf-8") as f:
         f.write("# 常识域出处（2026-11-11 落地，2026-11-12 续抓一批）\n\n")
         f.write("## A：中文维基百科条目导言（CC BY-SA 4.0）\n\n")

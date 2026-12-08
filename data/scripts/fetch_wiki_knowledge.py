@@ -5,16 +5,23 @@
 用 generator=random 分批取条目导言（exintro + explaintext），去重后
 存 raw JSON 与条目清单（标题/pageid/URL，供署名出处）。
 目标约 300 条；空导言与消歧义短条在过滤阶段自然落掉。
+
+已适配新布局 data/：输出到 data/processed/。
 """
 import json
 import time
 import urllib.request
 import urllib.parse
+from pathlib import Path
 
 API = "https://zh.wikipedia.org/w/api.php"
 UA = {"User-Agent": "Muse-agent/1.0 (generalist corpus sourcing; local research)"}
 BATCHES = 15
 PER_BATCH = 20
+
+# 新布局路径
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+PROCESSED = PROJECT_ROOT / "data" / "processed"
 
 
 def fetch_batch():
@@ -59,9 +66,8 @@ def main():
         print(f"batch {i}: {len(pages)} pages, {n_new} new, total {len(seen)}")
         time.sleep(1)
     out = list(seen.values())
-    with open("generalist_corpus/wiki_knowledge_raw.json", "w",
-              encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, indent=1)
+    out_path = PROCESSED / "wiki_knowledge_raw.json"
+    out_path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     total_chars = sum(len(p["extract"]) for p in out)
     nonempty = sum(1 for p in out if p["extract"].strip())
     print(f"saved {len(out)} articles, {nonempty} with extract, "
