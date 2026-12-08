@@ -12,23 +12,30 @@
   由 evaluation/sidecar.py 的 CognitiveMemoryBuffer 原样重放得到，
   不手写、不美化。
 
-包结构（共 38 条）：
+包结构（共 23 条，2026-12-07 修订：由 38 条砍到 23 条）：
 - A. Q2 核心（21 条）：3 个真实环前缀（step 3/7/11）× 7 种随身态
   （空 + 6 件物品各带一件）。同前缀、不同随身槽，答案只跟随身槽走，
   逼模型读随身槽而不是抄可见槽/凭空捏。答案单句。
-- B. Q0 搭车（17 条）：探针格式 7 地点（step 2）+ 寄存器格式 7 地点
-  （step 2）+ 环格式 3 个真实前缀（step 1/5/9，S0）。答案 = 回答句
-  + 一次安全复述（只复述本状态真地点），治探针/登记的续写污染。
-  注意：B 组探针/登记记录与既有单句记录是“扩展”关系（新答案以前
-  句为前缀），不是 chunk 12 式的冲突（同提示、不同答案）。脚本会
-  把扩展逐条打印出来；真冲突（同提示、答案在共享部分不一致）则
-  报错退出，不写文件。
+- B. Q0 环格式（2 条）：2 个真实环前缀（step 5/9，S0）。答案 =
+  回答句 + 一次安全复述（只复述本状态真地点）。提示带真实缓存行，
+  全库唯一，无冲突。
+- step 1 的 Q0 环记录已删：step 1 时缓存为空，提示就是裸 S0 摘要 +
+  问题，与 chunk7_drills.jsonl 第 0 条同提示（单句答案）；保留
+  双句版会成“扩展”，违反 0 扩展校验。step 1 本来就答对了，不缺
+  这一条。
+- 不要 Q0 探针/登记：双句答案（“你在花果山。你在花果山。”）与既有
+  单句记录撞在同一个提示上，触发 test_chunk13_cleanup_format、
+  test_chunk14_q2_carried_format、test_chunk15_gated_format 的
+  提示冲突断言。第 12 块灾难后立下的 guard 不改；也不玩“换个时间
+  步绕过冲突”的花招。环是换货门，探针续写只是诊断信号，丢了可以
+  接受；探针 Q0 续写未治，记为已知局限（见 docs/CHUNK15_DIAGNOSIS.md §5）。
 
 用法：
   python3 build_chunk15_h1.py
 输出：data/processed/chunk15_h1_drills.jsonl
 校验：answer_start 断言、词表外字符检查、与全部 processed/*.jsonl
-  的冲突/扩展/重复检查。任一真冲突即退出，不写文件。
+  的冲突/扩展/重复检查。任一真冲突即退出，不写文件；扩展（新答案
+  以旧答案为前缀）应为 0 条，否则说明又有记录撞上了既有提示。
 """
 import json
 import sys
@@ -59,8 +66,8 @@ sys.modules.setdefault("inference", _inference)
 sys.modules.setdefault("inference.generate", _gen)
 
 from evaluation.sidecar import CognitiveMemoryBuffer  # noqa: E402
-from evaluation.scoring import LOCATIONS_LIST, QUESTIONS  # noqa: E402
-from evaluation.world_state import ITEMS, WorldState, world_prompt  # noqa: E402
+from evaluation.scoring import QUESTIONS  # noqa: E402
+from evaluation.world_state import ITEMS, WorldState  # noqa: E402
 
 LOOP_PATH = PROJECT_ROOT / "data" / "processed" / "chunk15_h1_drills.jsonl"
 LOOP_SRC = Path("/home/hatch/workspace/browser_downloads/node-session-90198f96-9aee-455d-a8d5-0e17139e5015/browser-download-20261208T030700.925223478Z-0-loop_s4200.jsonl")
@@ -95,15 +102,6 @@ def carried_summary(item):
     assert st.visitor_location == "取经路"
     return st.summary(), {"loc": "取经路", "time_step": 0,
                           "carried": [item] if item else []}
-
-
-def make_state(loc, step=2):
-    """q_probe.py 同款：用工具真实走出来的状态（保证可达）。"""
-    st = WorldState()
-    if loc != st.visitor_location:
-        st.tools()["移动"](loc)
-    st.time_step = step
-    return st
 
 
 def replay_prefixes():
@@ -152,22 +150,12 @@ def build():
             records.append(emit(text, summary, Q2, answer, state, prefix,
                                 "loop", f"loop_s4200 step {step_no}"))
 
-    # ---- B. Q0 搭车：探针 + 寄存器（7 地点，step 2）+ 环（3 前缀，S0）--
-    for loc in LOCATIONS_LIST:
-        st = make_state(loc, step=2)
-        summary = st.summary()
-        state = {"loc": loc, "time_step": 2, "carried": []}
-        answer = f"你在{loc}。你在{loc}。"
-        # 探针格式：摘要 + 问题
-        text = summary + "\n" + Q0 + answer
-        records.append(emit(text, summary, Q0, answer, state, "",
-                            "probe", "q0-safe-continuation"))
-        # 寄存器格式：地点句 + 摘要 + 问题
-        reg = summary[summary.rfind("你在"):]
-        text = reg + "\n" + summary + "\n" + Q0 + answer
-        records.append(emit(text, summary, Q0, answer, state, "",
-                            "register", "q0-safe-continuation"))
-    for step_no in (1, 5, 9):
+    # ---- B. Q0 环格式（2 条）：真实环前缀（step 5/9，S0）--------------
+    # 探针/登记已砍（2026-12-07）：双句答案撞既有单句记录的提示，
+    # 触发三处冲突 guard；环格式提示带真实缓存行，全库唯一。
+    # step 1 不在此列：缓存为空，提示与 chunk7_drills 第 0 条重合，
+    # 双句版会成扩展，见包结构注释。
+    for step_no in (5, 9):
         prefix = prefixes[step_no]
         answer = "你在取经路。你在取经路。"
         text = prefix + s0 + "\n" + Q0 + answer
@@ -243,7 +231,7 @@ def validate(records):
 
 def main():
     records, prefixes = build()
-    for step_no in (3, 7, 11, 1, 5, 9):
+    for step_no in (3, 7, 11, 5, 9):
         print(f"--- prefix step {step_no} ({len(prefixes[step_no])} chars) ---")
         print(prefixes[step_no], end="")
         print("--- end ---")
