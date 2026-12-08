@@ -103,6 +103,41 @@ def load_checkpoint(path) -> dict:
     return torch.load(path, map_location="cpu", weights_only=False)
 
 
+def expand_state_dict_for_vocab_growth(model: nn.Module, saved_state: dict) -> dict:
+    """把旧词表检查点的 state_dict 展开到当前模型的词表尺寸。
+
+    只允许词表增长（检查点词表 < 模型词表）：词表参数（`emb`，不 tie
+    时还有 `lm_head.weight`）的旧行逐值原样复制，新行按模型的
+    `_init_weights` 分布初始化（gpt2 风格 std=0.02，否则 std=1.0）；
+    其它参数形状必须完全一致。不是词表增长的形状不匹配在这里报
+    ValueError；缺键或多余的键交给后续 `load_state_dict(strict=True)`。
+    """
+    model_state = model.state_dict()
+    out = {}
+    for name, saved in saved_state.items():
+        if name not in model_state:
+            raise ValueError(f"checkpoint has unexpected parameter {name!r}")
+        want = model_state[name]
+        if saved.shape == want.shape:
+            out[name] = saved
+            continue
+        if (name in ("emb", "lm_head.weight") and saved.dim() == 2
+                and want.dim() == 2 and saved.shape[1] == want.shape[1]
+                and saved.shape[0] < want.shape[0]):
+            grown = torch.empty_like(want)
+            grown[: saved.shape[0]] = saved
+            std = 0.02 if getattr(model, "init_style", "gpt2") == "gpt2" else 1.0
+            with torch.no_grad():
+                nn.init.normal_(grown[saved.shape[0]:], std=std)
+            out[name] = grown
+            continue
+        raise ValueError(
+            f"checkpoint parameter {name!r} shape mismatch: "
+            f"checkpoint has {tuple(saved.shape)}, "
+            f"model has {tuple(want.shape)}")
+    return out
+
+
 def read_checkpoint_meta(path) -> dict:
     """只读检查点的小元数据（config/step/extra），不加载参数数组。
 

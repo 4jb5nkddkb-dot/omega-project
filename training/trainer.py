@@ -74,7 +74,8 @@ from training.optimizer import build_optimizer, clip_grad_norm, lr_at
 
 __all__ = ["train", "main"]
 
-from model.checkpoint import (last_checkpoint_path, load_checkpoint,
+from model.checkpoint import (expand_state_dict_for_vocab_growth,
+                              last_checkpoint_path, load_checkpoint,
                               resolve_checkpoint_path, save_checkpoint)
 
 
@@ -98,8 +99,24 @@ def _restore_optimizer_state(model, optimizer, opt_state):
             continue
         state = optimizer.state[p]
         state["step"] = torch.tensor(float(t))
-        state["exp_avg"] = m[name].detach().to(device=p.device, dtype=p.dtype).clone()
-        state["exp_avg_sq"] = v[name].detach().to(device=p.device, dtype=p.dtype).clone()
+        m_t, v_t = m[name], v[name]
+        if m_t.shape != p.shape or v_t.shape != p.shape:
+            if (name in ("emb", "lm_head.weight") and m_t.shape == v_t.shape
+                    and m_t.dim() == 2 and p.dim() == 2
+                    and m_t.shape[1] == p.shape[1] and m_t.shape[0] < p.shape[0]):
+                # 词表扩张：Adam 一阶/二阶矩旧行复制、新行置零。
+                m_full = torch.zeros_like(p)
+                v_full = torch.zeros_like(p)
+                m_full[: m_t.shape[0]] = m_t
+                v_full[: v_t.shape[0]] = v_t
+                m_t, v_t = m_full, v_full
+            else:
+                raise ValueError(
+                    f"optimizer state for {name!r} shape mismatch: "
+                    f"checkpoint has {tuple(m_t.shape)}, "
+                    f"model has {tuple(p.shape)}")
+        state["exp_avg"] = m_t.detach().to(device=p.device, dtype=p.dtype).clone()
+        state["exp_avg_sq"] = v_t.detach().to(device=p.device, dtype=p.dtype).clone()
 
 
 def _capture_rng_state():
@@ -146,6 +163,12 @@ def _config_matches(saved_cfg, model_cfg):
     }
     for key, want in model_cfg.items():
         got = saved_cfg.get(key, legacy_defaults.get(key, ...))
+        if key == "vocab_size":
+            # 词表只增不减：第 15 块 4619 -> 4621。检查点词表小于等于
+            # 模型词表时允许（新行按模型初始化）；反向仍报错。
+            if got is ... or got > want:
+                return False, key, got, want
+            continue
         if got is ... or got != want:
             return False, key, got, want
     return True, None, None, None
@@ -217,7 +240,7 @@ def train(model, *, batch_fn=None, dataloader=None, steps=None,
             if not ok:
                 raise ValueError(f"init config mismatch on {key}: checkpoint has {got}, "
                                  f"model has {want}")
-        model.load_state_dict(ck["model"])
+        model.load_state_dict(expand_state_dict_for_vocab_growth(model, ck["model"]))
         print(f"warm start from {init_from} (step {ck.get('step', '?')}), "
               "fresh optimizer + fresh cosine schedule")
         del ck
@@ -230,7 +253,7 @@ def train(model, *, batch_fn=None, dataloader=None, steps=None,
                                  f"model has {want}")
         if ck.get("optimizer") is None:
             raise ValueError("断点文件没有优化器状态，无法续跑")
-        model.load_state_dict(ck["model"])
+        model.load_state_dict(expand_state_dict_for_vocab_growth(model, ck["model"]))
         _restore_optimizer_state(model, optimizer, ck["optimizer"])
         start_step = int(ck["step"])
         extra = ck.get("extra") or {}

@@ -6,16 +6,17 @@ import copy
 import pytest
 import torch
 
-from model.checkpoint import load_checkpoint, save_checkpoint
+from model.checkpoint import (expand_state_dict_for_vocab_growth,
+                              load_checkpoint, save_checkpoint)
 from model.transformer import DualTransformer
 from training.optimizer import build_optimizer
-from training.trainer import train
+from training.trainer import _restore_optimizer_state, train
 
 
-def _tiny_model():
+def _tiny_model(vocab_size=32):
     return DualTransformer(
         d_model=8, n_blocks=2, n_heads=2, n_kv_heads=1,
-        merge_method="single", vocab_size=32, max_seq=32,
+        merge_method="single", vocab_size=vocab_size, max_seq=32,
         tie_embeddings=True, dropout=0.0, use_rms=True,
         pos_mode="rope", ff_mode="swiglu", n_stem_blocks=1,
     )
@@ -118,3 +119,59 @@ def test_resume_matches_uninterrupted_training_and_updates_last(tmp_path):
     assert reference.keys() == actual.keys()
     for name in reference:
         assert torch.equal(reference[name], actual[name]), name
+
+
+def test_vocab_growth_init_from_smaller_checkpoint(tmp_path):
+    """词表扩张回归（第 15 块：4619 -> 4621）：32 词表检查点 --init
+    到 34 词表模型，旧 emb 行逐值相等、新行有限、能跑一步优化器。"""
+    small, optimizer = _trained_model_and_optimizer()
+    path = save_checkpoint(small, optimizer, tmp_path / "small.pt", step=1)
+    ckpt = load_checkpoint(path)
+
+    big = _tiny_model(vocab_size=34)
+    expanded = expand_state_dict_for_vocab_growth(big, ckpt["model"])
+    assert torch.equal(expanded["emb"][:32], small.state_dict()["emb"])
+    assert torch.isfinite(expanded["emb"][32:]).all()
+
+    result = train(big, steps=1, total_steps=1, init_from=path,
+                   save_every=0, **_train_kwargs())
+    assert result["completed_step"] == 1
+    assert big.emb.shape == (34, 8)
+    assert torch.isfinite(big.emb).all()
+
+
+def test_vocab_growth_resume_from_smaller_checkpoint(tmp_path):
+    """词表扩张回归（--resume 断点续跑）：32 词表检查点续跑到 34 词表
+    模型，模型与 Adam m/v 的旧行逐值复制、新行（模型行按初始化、
+    优化器行置零），能跑完剩余步数。"""
+    small, optimizer = _trained_model_and_optimizer()
+    pattern = tmp_path / "tiny_s<N>.pt"
+    path = save_checkpoint(small, optimizer, pattern, step=1,
+                           extra={"schedule_total_steps": 2})
+    ckpt = load_checkpoint(path)
+    saved_m = ckpt["optimizer"]["m"]["emb"]
+    saved_v = ckpt["optimizer"]["v"]["emb"]
+
+    big = _tiny_model(vocab_size=34)
+    expanded = expand_state_dict_for_vocab_growth(big, ckpt["model"])
+    assert torch.equal(expanded["emb"][:32], small.state_dict()["emb"])
+    assert torch.isfinite(expanded["emb"][32:]).all()
+
+    big_opt = build_optimizer(big, lr=1e-3, weight_decay=0.01)
+    _restore_optimizer_state(big, big_opt, ckpt["optimizer"])
+    assert big_opt.state[big.emb]["exp_avg"].shape == (34, 8)
+    assert torch.equal(big_opt.state[big.emb]["exp_avg"][:32], saved_m)
+    assert torch.equal(big_opt.state[big.emb]["exp_avg"][32:],
+                       torch.zeros(2, 8))
+    assert torch.equal(big_opt.state[big.emb]["exp_avg_sq"][:32], saved_v)
+    assert torch.equal(big_opt.state[big.emb]["exp_avg_sq"][32:],
+                       torch.zeros(2, 8))
+
+    result = train(big, steps=None, resume_from=path, total_steps=2,
+                   save_every=1, checkpoint_path=pattern, **_train_kwargs())
+    assert result["start_step"] == 1
+    assert result["completed_step"] == 2
+    final = load_checkpoint(tmp_path / "tiny_s2.pt")
+    assert final["config"]["vocab_size"] == 34
+    assert final["model"]["emb"].shape == (34, 8)
+    assert final["optimizer"]["m"]["emb"].shape == (34, 8)
