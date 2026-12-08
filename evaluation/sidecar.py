@@ -60,6 +60,14 @@ class CognitiveMemoryBuffer:
     def examples(self):
         return [dict(it) for it in self._items]
 
+    def snapshot(self):
+        """记忆快照（对抗变体用）：记下当前全部条目，事后 restore 还原。"""
+        return [dict(it) for it in self._items]
+
+    def restore(self, items):
+        """把记忆还原到某次 snapshot 的状态（对抗变体跑完后调用）。"""
+        self._items = [dict(it) for it in items]
+
     def format_examples(self, max_chars: int = 64, state=None) -> str:
         items = self._items
         if state is not None:
@@ -122,13 +130,17 @@ class Sidecar:
         if reply:
             self.memory.add_success(self.state.summary(), prompt_text, reply)
 
-    def ask_question(self, qi: int):
+    def ask_question(self, qi: int, variant_state=None):
         # Probe-exact format: summary + question sentence, no anchor
         # lines. This is the format the world domain was trained on.
+        # variant_state：对抗变体那一问——提示与判分都按变体状态，
+        # 记忆前缀仍按原状态（调用方负责在跑变体前把记忆还原到本步之前），
+        # 且变体回复不写记忆（反事实答案不能污染真循环的缓存）。
         q = QUESTIONS[qi]
-        cont = self.generate(world_prompt(self.state, q), 32)
-        ok, note = score(self.state, qi, cont)
-        if ok:
+        st = variant_state if variant_state is not None else self.state
+        cont = self.generate(world_prompt(st, q), 32)
+        ok, note = score(st, qi, cont)
+        if ok and variant_state is None:
             self._remember(q, cont)
         return cont, (0.0 if ok else 1.0), note
 

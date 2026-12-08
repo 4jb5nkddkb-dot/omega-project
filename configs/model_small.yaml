@@ -26,13 +26,13 @@ batch_size: 8
 lr: 0.001
 schedule: cosine
 params: 13916328
-# 混合采样配比 v2（2026-11-13）：经典 25 / 代码 20 / 对话 10 / 常识 15 / 推理 15 / 世界 15
-ratio_classics: 0.25
-ratio_code: 0.20
+# 混合采样配比 v3（2026-11-27，第 10 块定；2026-12-08 回调，s4500 诊断 D3）：经典 20 / 代码 15 / 对话 10 / 常识 15 / 推理 15 / 世界 25
+ratio_classics: 0.20
+ratio_code: 0.15
 ratio_dialogue: 0.10
 ratio_knowledge: 0.15
 ratio_reasoning: 0.15
-ratio_world: 0.15
+ratio_world: 0.25
 # single-merge 无门控；门控分流定义见 configs/model_gated.yaml
 gate_left_domains: classics,code,dialogue,knowledge,reasoning
 gate_right_domains: world

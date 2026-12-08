@@ -27,6 +27,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from evaluation._common import load_model_and_tokenizer  # noqa: E402
+from evaluation.adversarial import make_variant, score_pair  # noqa: E402
 from evaluation.scoring import score  # noqa: E402
 from evaluation.sidecar import Sidecar  # noqa: E402
 from evaluation.world_state import WorldState  # noqa: E402
@@ -41,6 +42,10 @@ def main():
     ap.add_argument("--steps", default="0-15",
                     help="步数范围，如 0-15（默认 0-15，覆盖两个完整昼夜周期）")
     ap.add_argument("--out", default=None, help="写出 jsonl 的路径（可选）")
+    ap.add_argument("--adversarial", action="store_true",
+                    help="对抗计分：原题答对后追加昼夜翻转的变体一问；"
+                    "原题对 + 变体错 = 该题无效（0 分）。传统分口径不变，"
+                    "另行输出对抗分与无效数")
     args = ap.parse_args()
 
     lo, hi = (int(x) for x in args.steps.split("-"))
@@ -58,6 +63,7 @@ def main():
 
     out_f = open(args.out, "w", encoding="utf-8") if args.out else None
     rows = []
+    adv_pairs = []  # 对抗成对结果（只在 --adversarial 时记）
     for loc in locs:
         for t in range(lo, hi + 1):
             st = WorldState(loc)
@@ -69,6 +75,25 @@ def main():
             ok = err == 0.0
             row = {"step": t, "location": loc, "daynight": true_dn,
                    "reply": reply, "ok": ok, "note": note}
+            if args.adversarial and ok:
+                # 变体只在原题答对时跑；全新 Sidecar 记忆为空，变体那一问
+                # 不写记忆（ask_question 的 variant_state 路径保证）。
+                var_state, var_desc = make_variant(st, 3)
+                vreply, verr, vnote = sc.ask_question(
+                    3, variant_state=var_state)
+                pair = score_pair(True, verr == 0.0)
+                adv_pairs.append({"location": loc, "step": t,
+                                  "orig_ok": True, "var_ok": verr == 0.0,
+                                  "adv_ok": pair["adv_ok"],
+                                  "invalid": pair["invalid"],
+                                  "variant": var_desc, "var_reply": vreply})
+                row["adv"] = {"variant": var_desc, "var_reply": vreply,
+                              "var_ok": verr == 0.0, "var_note": vnote,
+                              "adv_ok": pair["adv_ok"],
+                              "invalid": pair["invalid"]}
+                print(f"loc={loc} step={t:2d} {true_dn} ADV {var_desc} "
+                      f"{'PASS' if verr == 0.0 else 'FAIL-invalid'} "
+                      f"{vnote} reply={vreply[:40]!r}", flush=True)
             rows.append(row)
             if out_f:
                 out_f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -86,6 +111,18 @@ def main():
         print(f"{loc}: 白天 {sum(1 for r in day if r['ok'])}/{len(day)}，"
               f"夜晚 {sum(1 for r in night if r['ok'])}/{len(night)}，"
               f"总计 {sum(1 for r in sub if r['ok'])}/{len(sub)}", flush=True)
+    if args.adversarial:
+        # 对抗分：分母是全部行数（原题错的行变体不跑，计 0 分）。
+        adv_total = sum(1 for p in adv_pairs if p["adv_ok"])
+        invalid = sum(1 for p in adv_pairs if p["invalid"])
+        print(f"ADVERSARIAL: {adv_total}/{len(rows)} "
+              f"(传统 {sum(1 for r in rows if r['ok'])}/{len(rows)}，"
+              f"无效 {invalid} 行)", flush=True)
+        for loc in locs:
+            sub = [r for r in rows if r["location"] == loc]
+            adv_loc = sum(1 for p in adv_pairs
+                          if p["location"] == loc and p["adv_ok"])
+            print(f"  {loc} adv: {adv_loc}/{len(sub)}", flush=True)
     if args.out:
         print(f"rows -> {args.out}", flush=True)
 

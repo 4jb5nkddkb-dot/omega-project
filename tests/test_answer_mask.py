@@ -151,10 +151,10 @@ def test_batch_fn_returns_answer_mask():
     assert x.shape == y.shape == gt.shape == lm.shape == (8, 128)
     assert lm.dtype == torch.bool
     world_rows = (gt[:, 0] == 0.0)
-    assert int(world_rows.sum()) == 1  # 每批恰 1 行世界域（v2，世界 15%）
+    assert int(world_rows.sum()) == 2  # 每批恰 2 行世界域（v3，世界 25%，2026-12-08 回调，s4500 诊断 D3）
     assert bool(lm[~world_rows].all()), "非世界域行掩码应全 True"
     assert int(lm[world_rows].sum()) > 0, "世界域行掩码全 False"
-    assert int(lm[world_rows].sum()) < 256, "世界域行掩码全 True（未掩码；1 行 × 128）"
+    assert int(lm[world_rows].sum()) < 256, "世界域行掩码全 True（未掩码；2 行 × 128 = 256）"
 
 
 def test_masked_loss_only_counts_masked_positions():

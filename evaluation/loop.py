@@ -35,6 +35,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from evaluation._common import load_model_and_tokenizer  # noqa: E402
+from evaluation.adversarial import make_variant, score_pair  # noqa: E402
 from evaluation.scoring import QUESTIONS  # noqa: E402
 from evaluation.sidecar import Sidecar  # noqa: E402
 
@@ -52,6 +53,11 @@ def main():
                     help="关闭在线记忆缓存（对照用）")
     ap.add_argument("--register", action="store_true",
                     help="寄存器原型：地点句原样复制到提示最前面")
+    ap.add_argument("--adversarial", action="store_true",
+                    help="对抗计分：原题答对后追加单字段变体一问；"
+                    "原题对 + 变体错 = 该题无效（0 分）。变体复用本步之前"
+                    "的同一记忆前缀、只改当前状态字段，12 步结构不动；"
+                    "传统分（grounded_error）口径不变，另行输出对抗分")
     args = ap.parse_args()
 
     try:
@@ -79,9 +85,28 @@ def main():
 
     out_f = open(args.out, "w", encoding="utf-8") if args.out else None
     rows = []
+    adv_pairs = []  # 每步的对抗成对结果（只在 --adversarial 时记）
     for step_no in range(1, STEPS + 1):
         qi = (step_no - 1) % len(QUESTIONS)
+        pre_memory = sc.memory.snapshot()
         reply, err, note = sc.ask_question(qi)
+        post_memory = sc.memory.snapshot()
+        adv = None
+        if args.adversarial and err == 0.0:
+            # 变体是本步的反事实：记忆还原到本步之前（原题的答对行不能
+            # 进变体提示），提示按变体状态，跑完再还原到原题跑完的状态。
+            var_state, var_desc = make_variant(sc.state, qi)
+            sc.memory.restore(pre_memory)
+            vreply, verr, vnote = sc.ask_question(qi, variant_state=var_state)
+            sc.memory.restore(post_memory)
+            pair = score_pair(True, verr == 0.0)
+            adv = {"variant": var_desc, "var_reply": vreply,
+                   "var_ok": verr == 0.0, "var_note": vnote,
+                   "adv_ok": pair["adv_ok"], "invalid": pair["invalid"]}
+            adv_pairs.append(pair)
+            print(f"step {step_no:2d} adv {var_desc} "
+                  f"{'PASS' if verr == 0.0 else 'FAIL-invalid' if pair['invalid'] else 'FAIL'} "
+                  f"reply={vreply[:40]!r}", flush=True)
         row = {
             "step": step_no,
             "action": "stabilize",
@@ -94,6 +119,8 @@ def main():
             "grounded_error": err,
             "note": note,
         }
+        if adv is not None:
+            row["adv"] = adv
         rows.append(row)
         if out_f:
             out_f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -110,6 +137,13 @@ def main():
         print(f"  Q{qi} {QUESTIONS[qi]} "
               f"{sum(1 for r in sub if r['grounded_error'] == 0.0)}/{len(sub)}",
               flush=True)
+    if args.adversarial:
+        # 对抗分：分母仍是 12 步（原题错的步变体不跑，计 0 分）；
+        # 无效数 = 原题对、变体错的步数。
+        adv_total = sum(1 for p in adv_pairs if p["adv_ok"])
+        invalid = sum(1 for p in adv_pairs if p["invalid"])
+        print(f"ADVERSARIAL: {adv_total}/{STEPS} "
+              f"(传统 {total}/{STEPS}，无效 {invalid} 步)", flush=True)
     if total > PRODUCT_SCORE:
         print(f"换货线：{total}/12 打赢 s5100 的 {PRODUCT_SCORE}/12，可以换产品。",
               flush=True)

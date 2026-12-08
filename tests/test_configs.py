@@ -41,10 +41,10 @@ def test_gated_config_matches_real_run():
     assert cfg["label_smoothing"] == pytest.approx(0.1)
     assert cfg["params"] == 85542235
     assert cfg["gate_loss_weight"] == pytest.approx(1.0)
-    # 混合配比 v2：0.25 / 0.20 / 0.10 / 0.15 / 0.15 / 0.15
+    # 混合配比 v3：0.20 / 0.15 / 0.10 / 0.15 / 0.15 / 0.25（2026-12-08 回调，s4500 诊断 D3）
     ratios = [cfg[f"ratio_{k}"] for k in
               ("classics", "code", "dialogue", "knowledge", "reasoning", "world")]
-    assert ratios == pytest.approx([0.25, 0.20, 0.10, 0.15, 0.15, 0.15])
+    assert ratios == pytest.approx([0.20, 0.15, 0.10, 0.15, 0.15, 0.25])
     assert sum(ratios) == pytest.approx(1.0)
     assert cfg["gate_left_domains"] == "classics,code,dialogue,knowledge,reasoning"
     assert cfg["gate_right_domains"] == "world"
