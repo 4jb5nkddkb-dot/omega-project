@@ -40,8 +40,8 @@ def test_ratios_and_gate_domains():
 
 
 def test_batch_counts_largest_remainder():
-    # batch=8：0.20/0.15/0.10/0.15/0.15/0.25 -> 2/1/1/1/1/2（第 10 块起世界 25%）
-    assert list(_batch_counts([w for _, w in RATIOS], 8)) == [2, 1, 1, 1, 1, 2]
+    # batch=8：0.25/0.20/0.10/0.15/0.15/0.15 -> 2/2/1/1/1/1（v2，世界 15%）
+    assert list(_batch_counts([w for _, w in RATIOS], 8)) == [2, 2, 1, 1, 1, 1]
 
 
 def test_live_corpus_loads_and_batch_shapes():
@@ -58,10 +58,10 @@ def test_live_corpus_loads_and_batch_shapes():
     assert gate.shape == (8, 128)
     # targets 是 inputs 右移一位（同一窗口内）
     assert np.array_equal(targets[:, :-1], inputs[:, 1:])
-    # 门目标：左支域 1.0，世界域 0.0；每批 6 行左 / 2 行右（第 10 块起世界 25%）
+    # 门目标：左支域 1.0，世界域 0.0；每批 7 行左 / 1 行右（v2，世界 15%）
     assert set(np.unique(gate)) <= {0.0, 1.0}
-    assert int((gate[:, 0] == 1.0).sum()) == 6
-    assert int((gate[:, 0] == 0.0).sum()) == 2
+    assert int((gate[:, 0] == 1.0).sum()) == 7
+    assert int((gate[:, 0] == 0.0).sum()) == 1
     # 同一批内每行门值恒定（每序列一个门监督目标）
     assert all(len(np.unique(row)) == 1 for row in gate)
     # token id 在词表内
