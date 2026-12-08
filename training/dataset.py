@@ -84,6 +84,7 @@ WORLD_RECORD_FILES = (
     "chunk13_drills.jsonl",  # 第 13 块：清理包 3 条（第 12 块仅有的 3 条全新提示记录，单句版：天宫 Q0 记忆前缀第 2/5 步、取经路 Q3 记忆前缀第 2 步；底座 s3600；双句退役、全库约 70 个冲突清零，见 docs/CHUNK13_DIAGNOSIS.md）
     "chunk14_drills.jsonl",  # 第 14 块：Q2 随身 16 条（裸最小对 4 + 环缓存态 4 + 他地对比 6 + 多件随身 2；6 新 + 10 加权；空 7 非空 9；单句版；底座 s3900；另坍缩 read_drills 25 条两句 Q2 答案为单句，见 docs/CHUNK14_DESIGN.md）
     "chunk15_gated_drills.jsonl",  # 第 15 块：门控域标签 116 条（reasoning 56 + world 56 + control 4），显式 <reasoning>/<world> 标签修门控分类（见 docs/CHUNK15_DESIGN.md）
+    "chunk15_h1_drills.jsonl",  # 第 15 块：H1 环缓存态 38 条（Q2 核心 21 + Q0 安全续写 17；真实 loop_s4200 缓存行，见 docs/CHUNK15_DIAGNOSIS.md §2b/§5）
 )
 
 _ZH = "零一二三四五六七八九十"
