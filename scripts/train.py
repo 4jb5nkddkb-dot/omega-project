@@ -112,6 +112,13 @@ def main(argv=None):
                     help="cpu/cuda；缺省由 trainer 自动选（有 CUDA 用 CUDA）")
     ap.add_argument("--amp", action="store_true",
                     help="CUDA 上开 AMP（CPU 下无效）")
+    ap.add_argument("--total-steps", type=int, default=None,
+                    help="cosine 曲线总步数（多块连跑分段时用：前半段 "
+                         "--steps 150 --total-steps 300，曲线按 300 步走，"
+                         "后半段 --resume 续跑剩余步数）")
+    ap.add_argument("--log-csv", default=None,
+                    help="训练日志 CSV 路径（step/train_loss/grad_norm/lr；"
+                         "门控在第 150 步读它判断 loss 是否高于开局）")
     args = ap.parse_args(argv)
 
     train_cfg = load_config(args.config)
@@ -155,15 +162,23 @@ def main(argv=None):
 
     # 分词器 + 分层采样 batch_fn（training/dataset.py，Agent B 已移植）
     from tokenizer import CharTokenizer
-    from training.dataset import domain_texts, make_batch_fn
+    from training.dataset import domain_texts, drill_stream, make_batch_fn
     vocab = json.loads((PROJECT_ROOT / "data" / "processed"
                         / "generalist_vocab.json").read_text(encoding="utf-8"))
     tok = CharTokenizer(vocab["chars"])
     ids, answer_masks = domain_texts(tok, return_answer_masks=True)  # 默认读新布局 data/；过渡期可改传 live 路径
+    # 当块钻取流（第 16 块稀释修法）：缺文件时警告并按旧采样跑；data/ 布局下文件都在，不应走到这里。
+    try:
+        drill = drill_stream(tok)
+        print(f"drill stream: {len(drill[2])} records, "
+              f"{len(drill[0])} tokens (CHUNK16 dilution fix)")
+    except FileNotFoundError as e:
+        print(f"WARNING: drill stream missing, training without it: {e}")
+        drill = None
     batch_fn = make_batch_fn(ids, seq_len=int(cfg.get("seq_len", 128)),
                              batch_size=int(cfg.get("batch_size", 8)),
                              seed=int(cfg.get("seed", 7)),
-                             answer_masks=answer_masks)
+                             answer_masks=answer_masks, drill=drill)
 
     extra_meta = {
         "recipe": cfg.get("recipe"),
@@ -188,7 +203,7 @@ def main(argv=None):
     result = train(
         model, batch_fn=batch_fn,
         steps=cfg.get("steps"),
-        total_steps=None,
+        total_steps=args.total_steps,
         batch_size=int(cfg.get("batch_size", 8)),
         seq_len=int(cfg.get("seq_len", 128)),
         lr=float(cfg.get("lr", 1e-3)),
@@ -201,6 +216,7 @@ def main(argv=None):
         gate_loss_weight=float(cfg.get("gate_loss_weight", 1.0)),
         seed=int(cfg.get("seed", 7)),
         device=args.device, amp=args.amp,
+        log_csv=args.log_csv,
         save_every=int(cfg.get("save_every", 10)),
         checkpoint_path=out,
         resume_from=args.resume, init_from=args.init,

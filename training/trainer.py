@@ -67,8 +67,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from training.dataset import (RATIOS, domain_texts, live_corpus_paths,
-                              make_batch_fn, resolve_paths)
+from training.dataset import (RATIOS, domain_texts, drill_stream,
+                              live_corpus_paths, make_batch_fn,
+                              resolve_paths)
 from training.loss import cross_entropy_loss, gate_bce_loss, masked_loss
 from training.optimizer import build_optimizer, clip_grad_norm, lr_at
 
@@ -492,6 +493,16 @@ def main(argv=None):
     paths = live_corpus_paths() if args.live_corpus else None
     ids, answer_masks = domain_texts(tok, paths=paths, return_answer_masks=True)
 
+    # 当块钻取流（第 16 块稀释修法）：缺文件时警告并按旧采样跑（live
+    # 语料过渡期可能没有钻取文件）；data/ 布局下文件都在，不应走到这里。
+    try:
+        drill = drill_stream(tok, paths=paths)
+        print(f"drill stream: {len(drill[2])} records, "
+              f"{len(drill[0])} tokens (CHUNK16 dilution fix)")
+    except FileNotFoundError as e:
+        print(f"WARNING: drill stream missing, training without it: {e}")
+        drill = None
+
     model = DualTransformer(
         d_model=args.d_model, n_blocks=args.n_blocks, n_heads=args.n_heads,
         n_kv_heads=args.n_kv_heads, merge_method=args.merge,
@@ -504,7 +515,7 @@ def main(argv=None):
     print(f"train: seq_len={args.seq} batch_size={args.batch}")
 
     batch_fn = make_batch_fn(ids, args.seq, batch_size=args.batch, seed=args.seed,
-                             answer_masks=answer_masks)
+                             answer_masks=answer_masks, drill=drill)
     train(
         model, batch_fn=batch_fn, steps=args.steps, batch_size=args.batch,
         seq_len=args.seq, lr=args.lr, schedule="cosine", warmup_steps=10,

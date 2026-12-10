@@ -83,15 +83,27 @@ WORLD_RECORD_FILES = (
     "chunk13_drills.jsonl",  # 第 13 块：清理包 3 条（第 12 块仅有的 3 条全新提示记录，单句版：天宫 Q0 记忆前缀第 2/5 步、取经路 Q3 记忆前缀第 2 步；底座 s3600；双句退役、全库约 70 个冲突清零，见 docs/CHUNK13_DIAGNOSIS.md）
     "chunk14_drills.jsonl",  # 第 14 块：Q2 随身 16 条（裸最小对 4 + 环缓存态 4 + 他地对比 6 + 多件随身 2；6 新 + 10 加权；空 7 非空 9；单句版；底座 s3900；另坍缩 read_drills 25 条两句 Q2 答案为单句，见 docs/CHUNK14_DESIGN.md）
     "chunk15_gated_drills.jsonl",  # 第 15 块：门控域标签 116 条（reasoning 56 + world 56 + control 4），显式 <reasoning>/<world> 标签修门控分类（见 docs/CHUNK15_DESIGN.md）
-    "chunk15_h1_drills.jsonl",  # 第 15 块：H1 环缓存态 38 条（Q2 核心 21 + Q0 安全续写 17；真实 loop_s4200 缓存行，见 docs/CHUNK15_DIAGNOSIS.md §2b/§5）
+    "chunk15_h1_drills.jsonl",  # 第 15 块：H1 环缓存态 23 条（2026-12-08 修剪后；Q2 核心 21 + Q0 2；真实 loop_s4200 缓存行，见 docs/CHUNK15_DIAGNOSIS.md §2b/§5）
+    "chunk16_drills.jsonl",  # 第 16 块：Q3 昼夜最小对比对 12 条（补缺格：7 地 × step 3 白天 / step 4 夜晚，随身固定金箍棒，裸；见 build_chunk16_drills.py）
+)
+
+# 第 16 块当块钻取流（2026-12-10，s4500 诊断 D1/D2 + 稀释修法简报）：
+# 第 15 块 139 条（门控标签 116 + H1 23）是被稀释的受害者，第 16 块
+# 重教；第 16 块 Q3 最小对比对 12 条是新记录（先修采样再加记录，同进
+# 钻取流）。当块流只装当块记录，下一块再换（见简报 §1）。
+CHUNK16_DRILL_FILES = (
+    "chunk15_gated_drills.jsonl",
+    "chunk15_h1_drills.jsonl",
+    "chunk16_drills.jsonl",
 )
 
 _ZH = "零一二三四五六七八九十"
 
 __all__ = [
     "RATIOS", "GATE_LEFT_DOMAINS", "GATE_RIGHT_DOMAINS", "WORLD_RECORD_FILES",
+    "CHUNK16_DRILL_FILES",
     "project_root", "default_paths", "live_corpus_paths", "zh", "reasoning_text",
-    "domain_texts", "make_batch_fn", "GeneralistDataset",
+    "domain_texts", "drill_stream", "make_batch_fn", "GeneralistDataset",
     "StratifiedBatchSampler", "get_dataloader",
 ]
 
@@ -256,6 +268,55 @@ def _read_world_records(entries):
     return "".join(world), mask
 
 
+def drill_stream(tok, paths=None, root=None):
+    """当块钻取流（第 16 块）：CHUNK16_DRILL_FILES 三个文件单独拼成的
+    token 流，不混进世界大流。
+
+    返回 (ids, mask, spans)：ids 是 token id 张量；mask 是逐 token 的
+    答案区掩码（True = 答案区）；spans 是每条记录的答案区 token 区间
+    [(ans_start, ans_end), ...]（半开），供答案锚定采样用。字符级分词
+    器一字一 token，字符下标即 token 下标。
+
+    缺文件时 FileNotFoundError（不静默回落：钻取流是第 16 块配方的
+    一部分，缺了它训练仍会跑，但跑的是旧配方）。
+    """
+    paths = resolve_paths(paths, root)
+    entries = [p for p in paths["世界"]
+               if Path(p).name in CHUNK16_DRILL_FILES]
+    have = {Path(p).name for p in entries}
+    missing = [n for n in CHUNK16_DRILL_FILES if n not in have]
+    if missing:
+        raise FileNotFoundError(
+            f"drill stream files missing: {missing} "
+            f"(resolved world paths: {paths['世界']})")
+    text, mask = _read_world_records(entries)
+    ids = torch.from_numpy(np.asarray(tok.encode(text), dtype=np.int64))
+    assert len(mask) == len(ids), (
+        f"drill answer mask length {len(mask)} != "
+        f"drill token count {len(ids)}")
+    # 逐条编码算偏移：记录间 "\n" 分隔符占 1 字符（与 _read_world_records
+    # 的拼接方式一致）；字符下标即 token 下标。
+    spans = []
+    off = 0
+    for entry in entries:
+        with open(entry, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                n = len(rec["text"])
+                start = rec.get("answer_start")
+                if (not isinstance(start, int) or isinstance(start, bool)
+                        or start < 0 or start > n):
+                    raise ValueError(
+                        f"drill record without valid answer_start: "
+                        f"{entry} :: {rec['text'][:60]!r}")
+                spans.append((off + int(start), off + n))
+                off += n + 1  # +1 为记录间 "\n"
+    return ids, torch.from_numpy(np.asarray(mask, dtype=bool)), spans
+
+
 def domain_texts(tok, paths=None, root=None, return_answer_masks=False):
     """把 6 个域的文本编码成 token id 张量：{域名: torch.LongTensor}。
 
@@ -309,7 +370,41 @@ def _domain_gate_value(name):
     return 1.0 if name in GATE_LEFT_DOMAINS else 0.0
 
 
-def make_batch_fn(ids, seq_len, batch_size=8, seed=7, answer_masks=None):
+def _anchored_start(rng, ans_start, ans_end, stream_len, seq_len):
+    """在保证答案区 [ans_start, ans_end) 完整落在 [s, s+seq_len) 内的
+    起点区间里均匀取一个起点：s ∈ [ans_end - seq_len, ans_start]，
+    再夹到合法窗口起点范围 [0, stream_len - seq_len - 2]（与
+    make_batch_fn 的均匀采样取同一合法范围）。
+    答案比窗口长时退回包含答案起点的最近合法起点（第 16 块记录
+    的答案都只有个位数 token，不会走到这条路）。"""
+    lo = max(0, ans_end - seq_len)
+    hi = min(ans_start, stream_len - seq_len - 2)
+    if hi < lo:
+        return int(min(max(ans_start, 0), stream_len - seq_len - 2))
+    return int(rng.integers(lo, hi + 1))
+
+
+def _drill_row(rng, drill, seq_len):
+    """从钻取流抽一行：先均匀抽一条记录，再答案锚定取窗口起点。
+    返回 (s, inputs, targets, loss_mask)：s 是窗口起点（测试用）；
+    loss_mask 只留答案区 token（目标侧位移，与 make_batch_fn 的
+    世界域行同一语义）。"""
+    drill_ids, drill_mask, spans = drill
+    if len(drill_ids) < seq_len + 2:
+        raise ValueError(
+            f"drill stream too short: {len(drill_ids)} < {seq_len + 2}")
+    ai = int(rng.integers(0, len(spans)))
+    ans_start, ans_end = spans[ai]
+    s = _anchored_start(rng, ans_start, ans_end, len(drill_ids), seq_len)
+    inputs = torch.as_tensor(drill_ids[s:s + seq_len], dtype=torch.long)
+    targets = torch.as_tensor(drill_ids[s + 1:s + seq_len + 1], dtype=torch.long)
+    loss_mask = torch.as_tensor(drill_mask[s + 1:s + seq_len + 1],
+                                dtype=torch.bool)
+    return s, inputs, targets, loss_mask
+
+
+def make_batch_fn(ids, seq_len, batch_size=8, seed=7, answer_masks=None,
+                  drill=None):
     """按 RATIOS 分层采样一个 batch_fn(rng) -> (inputs, targets, gate_targets)。
 
     每批各域条数固定（最大余数法，每域每批至少 1 条，batch>=6 时），
@@ -325,6 +420,14 @@ def make_batch_fn(ids, seq_len, batch_size=8, seed=7, answer_masks=None):
     同一位移后的答案区），其他域全 True。不给时保持原有的三元组返回
     （全序列 loss，旧行为）。
 
+    drill：drill_stream() 返回的 (drill_ids, drill_mask, spans)。
+    给出时每批 2 行世界里 1 行固定给钻取流（第 16 块稀释修法 §1）：
+    先均匀抽一条钻取记录，再答案锚定取窗口起点（§2），该行只对答案
+    区算 loss（§3，掩码取自 drill_mask）。另 1 行世界行照旧走世界
+    大流；总世界行数、v3 配比、门监督目标（世界域 0.0）都不变。
+    drill 必须与 answer_masks 同给（钻取行只计答案区 loss 是配方
+    的一部分），否则 ValueError。
+
     与 NumPy 版同一签名、同一采样数学；返回值改成 torch 张量
     （inputs/targets long，gate_targets float32），直接喂模型。
     """
@@ -339,6 +442,18 @@ def make_batch_fn(ids, seq_len, batch_size=8, seed=7, answer_masks=None):
                 raise ValueError(
                     f"answer mask for {name}: length {len(m)} != "
                     f"domain token count {len(ids[name])}")
+    if drill is not None:
+        if answer_masks is None:
+            raise ValueError(
+                "drill sampling requires answer_masks: drill rows only "
+                "count answer-region loss (CHUNK16 dilution fix §3)")
+        drill_ids, drill_mask, drill_spans = drill
+        if len(drill_ids) != len(drill_mask):
+            raise ValueError(
+                f"drill mask length {len(drill_mask)} != "
+                f"drill token count {len(drill_ids)}")
+        if not drill_spans:
+            raise ValueError("drill stream has no answer spans")
 
     def batch_fn(r=None):
         inputs, targets, gate, loss_mask = [], [], [], []
@@ -346,7 +461,15 @@ def make_batch_fn(ids, seq_len, batch_size=8, seed=7, answer_masks=None):
             arr = ids[names[d]]
             t = _domain_gate_value(names[d])
             row_mask = None if answer_masks is None else answer_masks.get(names[d])
-            for _ in range(int(c)):
+            for wi in range(int(c)):
+                if drill is not None and names[d] == "世界" and wi == 0:
+                    # 当块钻取行：每批第 1 行世界行固定给钻取流。
+                    _, din, dtg, dlm = _drill_row(rng, drill, seq_len)
+                    inputs.append(din)
+                    targets.append(dtg)
+                    gate.append(torch.full((seq_len,), t, dtype=torch.float32))
+                    loss_mask.append(dlm)
+                    continue
                 s = int(rng.integers(0, len(arr) - seq_len - 1))
                 inputs.append(torch.as_tensor(arr[s:s + seq_len], dtype=torch.long))
                 targets.append(torch.as_tensor(arr[s + 1:s + seq_len + 1], dtype=torch.long))
