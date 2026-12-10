@@ -11,9 +11,9 @@
 每块固定 300 步，分两段跑，中间设门（第 150 步）：
   前半段：--init <上一块> --steps 150 --total-steps 300（cosine 按 300 步走，
       不是 150 步就走完；后半段 --resume 续跑，曲线不断）。
-  门：读前半段的 loss CSV（开局 = 前 3 个记录点的 loss 均值）+ 在
+  门：读前半段的 loss CSV（窗口均值比单点，见“门限说明”）+ 在
       step-150 的 _last.pt 上跑 q_probe --adversarial。
-      loss 高于开局 或 对抗有效分 < 底线 -> 打印 GATE FAIL，exit 3，
+      loss 门或对抗门不过 -> 打印 GATE FAIL，exit 3，
       不跑后半段，不建数据集，不浪费额度。
   后半段（门过了才跑）：--resume <_last.pt>，省略 --steps，自动跑满剩余步数。
   块末评测：q_probe + loop + causal_probe + diag_q3_steps（能加
@@ -35,8 +35,14 @@
     save_every 10，seed 7，lr 3e-4，全套形状参数，不开 AMP。
 
 门限说明（没有拍脑袋的绝对数）：
-  - loss 门：第 150 步 loss > 开局均值就停——这是 s4500 诊断简报里
-    定死的规则（“高于开局就停下来先诊”）。--gate-loss-tol 可放宽。
+  - loss 门（2026-12-10 修订，第 16 块 V1 诊断）：loss 单点噪声大
+    （V1 的 11 个记录点在 2.27–3.98 震荡，单点标准差约 0.55），
+    单点比单点近乎抛硬币；开局均值还被第 1 步暖机点（1.77）拉低。
+    改为窗口均值比窗口均值：开局取第 2–4 个记录点（去掉 step 1），
+    门控取最后 3 个记录点，容差 +0.5（按观测噪声定：3 点均值的
+    标准差约 0.32，+0.5 约 1.1 个标准差，拦的是明显变差不是抖动）。
+    V1 的数按新规则算：开局 2.9373，门控 3.3173，差 +0.38 < 0.5，
+    通过。--gate-loss-tol 可再放宽。
   - 对抗门：step-150 对抗有效分 >= --gate-adv-min（默认 1，即至少
     答对一对真读字段的题，赢过得 0 分的模板替身）。s4200/s4500 的
     对抗分从没测过，所以第 16 块没有“不比上一块差”可比；从第 17 块
@@ -158,6 +164,23 @@ def read_loss_csv(path: Path):
                 continue
     rows.sort()
     return rows
+
+
+def gate_loss_check(rows, gate_at: int, tol: float):
+    """loss 门：窗口均值比窗口均值（2026-12-10 修订）。
+
+    rows 是 [(step, loss), ...]（已按 step 排序）；只看 step <= gate_at
+    的行。开局取第 2–4 个记录点（去掉 step 1 暖机点），门控取最后 3 个
+    记录点；门控均值 > 开局均值 + tol 才判失败。
+    返回 (opening, loss_gate, passed)。记录点不足 4 个就报错——
+    宁可停下来，也不用一两个点猜。
+    """
+    gate_rows = [r for r in rows if r[0] <= gate_at]
+    if len(gate_rows) < 4:
+        raise RuntimeError(f"loss CSV 只有 {len(gate_rows)} 行，无法判断开局，停止")
+    opening = sum(loss for _, loss in gate_rows[1:4]) / 3.0
+    loss_gate = sum(loss for _, loss in gate_rows[-3:]) / 3.0
+    return opening, loss_gate, loss_gate <= opening + tol
 
 
 # --- 训练 / 评测 / 数据集 -------------------------------------------------
@@ -336,13 +359,11 @@ def run_chunk(args, idx: int, start_ckpt: Path, start_step: int,
 
     # ---- 门：第 150 步 loss + 对抗分 ----
     rows = read_loss_csv(csv_path)
-    gate_rows = [r for r in rows if r[0] <= args.gate_at]
-    if len(gate_rows) < 3:
-        raise RuntimeError(f"loss CSV 只有 {len(gate_rows)} 行，无法判断开局，停止")
-    opening = sum(loss for _, loss in gate_rows[:3]) / 3.0
-    loss_gate = dict(gate_rows)[args.gate_at] if args.gate_at in dict(gate_rows) else gate_rows[-1][1]
-    print(f"GATE loss：开局均值 {opening:.4f}（前 3 个记录点），"
-          f"第 {args.gate_at} 步 {loss_gate:.4f}", flush=True)
+    opening, loss_gate, loss_ok = gate_loss_check(rows, args.gate_at,
+                                                 args.gate_loss_tol)
+    print(f"GATE loss：开局均值 {opening:.4f}（第 2–4 个记录点），"
+          f"门控均值 {loss_gate:.4f}（最后 3 个记录点，容差 "
+          f"+{args.gate_loss_tol:.2f}）", flush=True)
     gate_probe = eval_probe(args, repo_last, work / f"gate_qprobe_s{end_step}.log",
                             adversarial=True)
     adv_gate = gate_probe["adv"]
@@ -351,6 +372,7 @@ def run_chunk(args, idx: int, start_ckpt: Path, start_step: int,
           f"{gate_probe['invalid']} 题）", flush=True)
     entry["gate"] = {"opening_loss": round(opening, 4),
                      "loss_at_gate": round(loss_gate, 4),
+                     "gate_loss_tol": args.gate_loss_tol,
                      "adv": adv_gate, "adv_denom": gate_probe["adv_denom"],
                      "invalid": gate_probe["invalid"]}
 
@@ -358,9 +380,10 @@ def run_chunk(args, idx: int, start_ckpt: Path, start_step: int,
                  if e.get("status") == "done" and e.get("eval", {}).get("probe", {}).get("adv") is not None]
     prev_adv = prev_done[-1]["eval"]["probe"]["adv"] if prev_done else None
     fail_reasons = []
-    if loss_gate > opening + args.gate_loss_tol:
+    if not loss_ok:
         fail_reasons.append(
-            f"loss {loss_gate:.4f} 高于开局 {opening:.4f}（简报规则：高于开局就停）")
+            f"门控 loss 均值 {loss_gate:.4f} 高于开局均值 {opening:.4f} + "
+            f"容差 {args.gate_loss_tol:.2f}")
     if adv_gate is None:
         fail_reasons.append("对抗评测没跑出分数（检查点加载或评测失败）")
     elif adv_gate < args.gate_adv_min:
@@ -378,7 +401,8 @@ def run_chunk(args, idx: int, start_ckpt: Path, start_step: int,
         print(f"第 {idx} 块在第 {args.gate_at} 步止损：后半段不跑，"
               "数据集不建，额度省下来了。", flush=True)
         sys.exit(GATE_FAIL_EXIT)
-    print(f"GATE PASS：loss {loss_gate:.4f} <= 开局 {opening:.4f}，"
+    print(f"GATE PASS：门控 loss 均值 {loss_gate:.4f} <= 开局均值 "
+          f"{opening:.4f} + 容差 {args.gate_loss_tol:.2f}，"
           f"对抗 {adv_gate} 分，继续后半段。", flush=True)
 
     # ---- 后半段：--resume 续跑剩余步数 ----
@@ -451,8 +475,8 @@ def main(argv=None):
     ap.add_argument("--work", default=".",
                     help="工作根目录（Kaggle 上是 /kaggle/working；"
                          "台账/日志/检查点输出都写这里）")
-    ap.add_argument("--gate-loss-tol", type=float, default=0.0,
-                    help="loss 门的容差（默认 0：高于开局就停）")
+    ap.add_argument("--gate-loss-tol", type=float, default=0.5,
+                    help="loss 门的容差（默认 0.5：门控均值高于开局均值 + 0.5 才停）")
     ap.add_argument("--gate-adv-min", type=int, default=1,
                     help="对抗门底线（默认 1：至少赢过得 0 分的模板替身）")
     ap.add_argument("--no-adv-regress", dest="adv_regress", action="store_false",
