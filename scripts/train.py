@@ -84,6 +84,26 @@ def merge_configs(*paths):
     return merged
 
 
+def resolve_steps(cli_steps, resume, cfg_steps):
+    """定本轮跑多少步。
+
+    - 命令行给了 --steps：就用它（--resume 时显式传 --steps 会跑满
+      给定步数，不按 schedule_total 封顶，main 里会警告）。
+    - --resume 且没给 --steps：返回 None，让 trainer 按
+      schedule_total_steps - start_step 自动算剩余步数。
+      千万别回落到配置里的 steps（train_default.yaml 是 300）——
+      2026-12-10 之前就是这里漏了：续跑永远只跑 300 步，
+      第 16 块实际跑了 450 步（不是 300 步），第 17 块后半段只跑了
+      300 步（15,000→15,300，本该跑 15,000 步到 30,000）。
+    - 全新跑且没给 --steps：用配置里的步数（默认 300）。
+    """
+    if cli_steps is not None:
+        return cli_steps
+    if resume:
+        return None
+    return cfg_steps
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="PyTorch 训练入口（generalist）")
     ap.add_argument("--config", default="configs/train_default.yaml",
@@ -132,8 +152,7 @@ def main(argv=None):
                       ("seed", "seed")):
         if getattr(args, flag) is not None:
             cfg[key] = getattr(args, flag)
-    if args.steps is not None:
-        cfg["steps"] = args.steps
+    cfg["steps"] = resolve_steps(args.steps, args.resume, cfg.get("steps"))
     if args.resume and args.steps is not None:
         print("警告：--resume 时显式传了 --steps，trainer 会跑满给定步数，"
               "可能超过 schedule_total（见本文件头注释的续跑规则）。",
