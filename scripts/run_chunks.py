@@ -4,15 +4,15 @@
 用法（Kaggle 精简本里，一节提交只跑这一格；第 16 块验证先用 --chunks 1）：
     python3 scripts/run_chunks.py \
         --start ./generalist3_d1024_s4200.pt --start-step 4200 \
-        --chunks 1 --gate-at 150 --config configs/train_default.yaml
+        --chunks 1 --gate-at 15000 --config configs/train_default.yaml
 
     验证通过后，同一格把 --chunks 改成 5，就是一节 5 块连跑。
 
-每块固定 300 步，分两段跑，中间设门（第 150 步）：
-  前半段：--init <上一块> --steps 150 --total-steps 300（cosine 按 300 步走，
-      不是 150 步就走完；后半段 --resume 续跑，曲线不断）。
+每块固定 30,000 步，分两段跑，中间设门（第 15,000 步）：
+  前半段：--init <上一块> --steps 15000 --total-steps 30000（cosine 按 30000 步走，
+      不是 15000 步就走完；后半段 --resume 续跑，曲线不断）。
   门：读前半段的 loss CSV（窗口均值比单点，见“门限说明”）+ 在
-      step-150 的 _last.pt 上跑 q_probe --adversarial。
+      step-15000 的 _last.pt 上跑 q_probe --adversarial。
       loss 门或对抗门不过 -> 打印 GATE FAIL，exit 3，
       不跑后半段，不建数据集，不浪费额度。
   后半段（门过了才跑）：--resume <_last.pt>，省略 --steps，自动跑满剩余步数。
@@ -31,8 +31,10 @@
     剩下的块 + 2.5 GB 缓冲）。
   - 幂等重跑：台账里已有 done 且最终 .pt 还在的块直接跳过——
     笔记本崩了重提不会重训已跑完的块。
-  - 训练配方与第 15 块完全一致：300 步，batch 8，seq 128，cosine，
-    save_every 10，seed 7，lr 3e-4，全套形状参数，不开 AMP。
+  - 训练配方：30,000 步，batch 8，seq 128，cosine，
+    save_every 100，seed 7，lr 3e-4，全套形状参数，不开 AMP。
+    （2026-12-10 用户定：每块的量加 100 倍，2 块/天；原 300 步/块、
+    save_every 10 是第 15 块的旧配方。）
 
 门限说明（没有拍脑袋的绝对数）：
   - loss 门（2026-12-10 修订，第 16 块 V1 诊断）：loss 单点噪声大
@@ -43,7 +45,7 @@
     标准差约 0.32，+0.5 约 1.1 个标准差，拦的是明显变差不是抖动）。
     V1 的数按新规则算：开局 2.9373，门控 3.3173，差 +0.38 < 0.5，
     通过。--gate-loss-tol 可再放宽。
-  - 对抗门：step-150 对抗有效分 >= --gate-adv-min（默认 1，即至少
+  - 对抗门：step-15000 对抗有效分 >= --gate-adv-min（默认 1，即至少
     答对一对真读字段的题，赢过得 0 分的模板替身）。s4200/s4500 的
     对抗分从没测过，所以第 16 块没有“不比上一块差”可比；从第 17 块
     起，门再加一条：对抗有效分不得低于上一块的块末对抗分（台账里有）。
@@ -61,13 +63,15 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-# --- 既定配方（第 15 块跑过的原样，不要动） -------------------------------
-STEPS_PER_CHUNK = 300
+# --- 既定配方（2026-12-10 用户定：每块 30,000 步，2 块/天） ------------
+STEPS_PER_CHUNK = 30000
 BATCH = 8
 SEQ = 128
 LR = 0.0003
 SEED = 7
-SAVE_EVERY = 10
+SAVE_EVERY = 100          # 30,000 步的块：每 100 步存一次断点（300 次/块；
+                          # save_every 10 会写 3000 次 1 GB，I/O 顶不住；
+                          # 中断最多丢 100 步，约 2 分钟）
 SHAPE_FLAGS = ["--d_model", "1024", "--n_blocks", "4",
                "--n_heads", "16", "--n_kv_heads", "8"]
 MIN_FREE_GB = 5.0          # 单块最低剩余空间（第 15 块本子的规矩）
@@ -349,15 +353,15 @@ def run_chunk(args, idx: int, start_ckpt: Path, start_step: int,
     entry = {"chunk": idx, "start_step": start_step, "end_step": end_step,
              "started_at": now_iso(), "status": "running"}
 
-    # ---- 前半段：150 步，cosine 按 300 步走 ----
-    print(f"=== 前半段：{start_step} + 150 步（cosine 总 300 步） ===",
-          flush=True)
+    # ---- 前半段：15,000 步，cosine 按 30,000 步走 ----
+    print(f"=== 前半段：{start_step} + {args.gate_at} 步"
+          f"（cosine 总 {STEPS_PER_CHUNK} 步） ===", flush=True)
     train_half(args, init=start_ckpt, steps=args.gate_at, out_ckpt=repo_ckpt,
                log_csv=csv_path, run_log=run_log)
     if not repo_last.exists():
         raise RuntimeError(f"前半段结束但没见到断点 {repo_last}，停止")
 
-    # ---- 门：第 150 步 loss + 对抗分 ----
+    # ---- 门：第 15,000 步 loss + 对抗分 ----
     rows = read_loss_csv(csv_path)
     opening, loss_gate, loss_ok = gate_loss_check(rows, args.gate_at,
                                                  args.gate_loss_tol)
@@ -469,8 +473,8 @@ def main(argv=None):
                     help="底座的全局步数，如 4200")
     ap.add_argument("--chunks", type=int, default=1,
                     help="本节跑几块（验证先用 1，通过后改 5）")
-    ap.add_argument("--gate-at", type=int, default=150,
-                    help="第几步设门（默认 150）")
+    ap.add_argument("--gate-at", type=int, default=15000,
+                    help="第几步设门（默认 15000，每块一半）")
     ap.add_argument("--config", default="configs/train_default.yaml")
     ap.add_argument("--work", default=".",
                     help="工作根目录（Kaggle 上是 /kaggle/working；"
