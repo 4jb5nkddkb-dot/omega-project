@@ -49,6 +49,11 @@
     答对一对真读字段的题，赢过得 0 分的模板替身）。s4200/s4500 的
     对抗分从没测过，所以第 16 块没有“不比上一块差”可比；从第 17 块
     起，门再加一条：对抗有效分不得低于上一块的块末对抗分（台账里有）。
+    2026-12-11 修订（第 19 块诊断）：被比的是半程 15,000 步的分，
+    基线是上一块块末 30,000 步的分，口径不对等——少训一半步数、
+    贴着天花板（16/17）时低 1 分属预期抖动，第 19 块半程 15 就
+    这么被拦的。加容差 --gate-adv-tol（默认 1）：低于块末超过
+    容差才停，真退步 2 分仍拦。台账 gate 记 tol 与 prev_adv 可审计。
 """
 from __future__ import annotations
 
@@ -187,6 +192,22 @@ def gate_loss_check(rows, gate_at: int, tol: float):
     return opening, loss_gate, loss_gate <= opening + tol
 
 
+def adv_regress_fail(adv_gate, prev_adv, tol, enabled=True):
+    """不退步门判定：半程对抗分低于上一块块末超过 tol 才算退步。
+
+    半程（15,000 步）对块末（30,000 步）口径不对等：少训一半步数，
+    贴着天花板时低 1 分属预期抖动（第 19 块半程 15 对第 18 块块末
+    16 被拦，2026-12-11 用户定容差默认 1）。真退步 2 分仍拦。
+    返回失败原因文案；通过或不适用（关门/无基线/没跑出分）返回 None。
+    """
+    if not enabled or prev_adv is None or adv_gate is None:
+        return None
+    if adv_gate < prev_adv - tol:
+        return (f"对抗有效分 {adv_gate} 低于上一块块末 {prev_adv} "
+                f"超过容差 {tol}（半程对块末，不许真退步）")
+    return None
+
+
 # --- 训练 / 评测 / 数据集 -------------------------------------------------
 
 def train_half(args, *, init=None, resume=None, steps, out_ckpt: Path,
@@ -258,6 +279,10 @@ def make_fixed_dataset(args, ckpt: Path, end_step: int, work: Path):
     成功返回 dataset id；失败返回 None（检查点已在 Output 里，
     只警告、不杀整节——沿用第 15 块本子的规矩）。
     """
+    if shutil.which("kaggle") is None:
+        print("WARN: 本机没有 kaggle CLI，跳过数据集创建"
+              "（检查点仍在 checkpoints_out/）", flush=True)
+        return None
     stage = work / f"ds_stage_s{end_step}"
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
@@ -374,15 +399,17 @@ def run_chunk(args, idx: int, start_ckpt: Path, start_step: int,
     print(f"GATE 对抗：q_probe 对抗有效分 "
           f"{adv_gate}/{gate_probe['adv_denom']}（无效 "
           f"{gate_probe['invalid']} 题）", flush=True)
+    prev_done = [e for e in ledger.values()
+                 if e.get("status") == "done" and e.get("eval", {}).get("probe", {}).get("adv") is not None]
+    prev_adv = prev_done[-1]["eval"]["probe"]["adv"] if prev_done else None
     entry["gate"] = {"opening_loss": round(opening, 4),
                      "loss_at_gate": round(loss_gate, 4),
                      "gate_loss_tol": args.gate_loss_tol,
                      "adv": adv_gate, "adv_denom": gate_probe["adv_denom"],
-                     "invalid": gate_probe["invalid"]}
+                     "invalid": gate_probe["invalid"],
+                     "gate_adv_tol": args.gate_adv_tol,
+                     "prev_adv": prev_adv}
 
-    prev_done = [e for e in ledger.values()
-                 if e.get("status") == "done" and e.get("eval", {}).get("probe", {}).get("adv") is not None]
-    prev_adv = prev_done[-1]["eval"]["probe"]["adv"] if prev_done else None
     fail_reasons = []
     if not loss_ok:
         fail_reasons.append(
@@ -393,9 +420,10 @@ def run_chunk(args, idx: int, start_ckpt: Path, start_step: int,
     elif adv_gate < args.gate_adv_min:
         fail_reasons.append(
             f"对抗有效分 {adv_gate} < 底线 {args.gate_adv_min}（模板替身是 0 分）")
-    if prev_adv is not None and adv_gate is not None and adv_gate < prev_adv:
-        fail_reasons.append(
-            f"对抗有效分 {adv_gate} 低于上一块块末 {prev_adv}（不许退步）")
+    regress_reason = adv_regress_fail(adv_gate, prev_adv, args.gate_adv_tol,
+                                      enabled=args.adv_regress)
+    if regress_reason:
+        fail_reasons.append(regress_reason)
     if fail_reasons:
         entry["status"] = "gate_fail"
         entry["gate_fail_reasons"] = fail_reasons
@@ -486,6 +514,10 @@ def main(argv=None):
     ap.add_argument("--no-adv-regress", dest="adv_regress", action="store_false",
                     default=True,
                     help="关闭“对抗分不得低于上一块”这条（默认开启）")
+    ap.add_argument("--gate-adv-tol", type=int, default=1,
+                    help="不退步门容差（默认 1：半程对抗分低于上一块块末"
+                         "超过此数才停；半程对块末口径差 + 抖动，"
+                         "第 19 块半程 15 对块末 16 被拦后定的）")
     args = ap.parse_args(argv)
 
     repo = Path.cwd()
